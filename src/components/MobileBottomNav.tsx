@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Home, Search, ReceiptText, Phone, ShoppingCart } from 'lucide-react';
+import { Home, Search, Phone, ShoppingCart } from 'lucide-react';
 import { useCart } from '../context/CartContext';
 import { useLocation } from '../context/LocationContext';
 import { triggerHaptic } from '../utils/haptics';
@@ -33,12 +33,16 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = React.memo(({
     }
   }, [currentView]);
 
-  // Programmatic tab switch handler that updates optimistic state immediately for 0ms lag
+  // Programmatic tab switch handler that updates optimistic state immediately for 0ms lag and scrolls to top
   const handleSwitchTab = (targetView: 'home' | 'track') => {
-    if (targetView === activeTab) return;
     triggerHaptic('selection');
     setActiveTab(targetView);
     setCurrentView(targetView);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
+    }
   };
 
   // Handle direct phone call to Customer Support Number configured in Admin Panel
@@ -56,8 +60,8 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = React.memo(({
   return (
     <nav
       aria-label="Mobile Navigation Dock"
-      className={`fixed bottom-[max(env(safe-area-inset-bottom,0.75rem),1.15rem)] left-0 right-0 z-40 sm:hidden flex items-center justify-between w-full max-w-lg mx-auto px-3.5 select-none transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] transform-gpu ${
-        isVisible ? 'translate-y-0 pointer-events-none' : 'translate-y-[200px] pointer-events-none'
+      className={`fixed bottom-[max(env(safe-area-inset-bottom,0.75rem),1.15rem)] left-0 right-0 z-40 sm:hidden flex items-center justify-between w-full max-w-lg mx-auto px-3.5 select-none transition-all duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)] will-change-transform transform-gpu ${
+        isVisible ? 'translate-y-0 opacity-100 pointer-events-none' : 'translate-y-28 opacity-0 pointer-events-none'
       }`}
     >
       {/* Main Expanded Capsule Dock - Always Clean Icons, Search Box Appears at TOP of screen */}
@@ -113,7 +117,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = React.memo(({
             )}
           </button>
 
-          {/* 3. Order Button (Custom Receipt/Bill Icon + Label 'Order' with Symmetrical Smooth Animation) */}
+          {/* 3. Orders Button (Modern Isometric Delivery Box / Package Tracking SVG Icon) */}
           <button
             type="button"
             onClick={() => handleSwitchTab('track')}
@@ -125,11 +129,44 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = React.memo(({
             id="mobile-dock-track-btn"
             aria-label="Orders"
           >
-            <ReceiptText
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
               className={`w-5 h-5 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] shrink-0 ${
-                activeTab === 'track' ? 'text-slate-950 stroke-[2.4] scale-105' : 'text-slate-600'
+                activeTab === 'track' ? 'text-slate-950 scale-105' : 'text-slate-600'
               }`}
-            />
+              aria-hidden="true"
+            >
+              <path
+                d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"
+                stroke="currentColor"
+                strokeWidth={activeTab === 'track' ? '2.3' : '1.95'}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M3.29 7L12 12l8.71-5"
+                stroke="currentColor"
+                strokeWidth={activeTab === 'track' ? '2.3' : '1.95'}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M12 22V12"
+                stroke="currentColor"
+                strokeWidth={activeTab === 'track' ? '2.3' : '1.95'}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M7.5 4.21l9 5.19"
+                stroke="currentColor"
+                strokeWidth={activeTab === 'track' ? '2.1' : '1.8'}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
             <div
               className={`overflow-hidden transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] flex items-center ${
                 activeTab === 'track' ? 'max-w-[70px] opacity-100 ml-1.5' : 'max-w-0 opacity-0 ml-0'

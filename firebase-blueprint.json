@@ -141,6 +141,21 @@
         "restaurantName": { "type": "string" },
         "updatedAt": { "type": "string" }
       }
+    },
+    "GuestUser": {
+      "title": "GuestUser",
+      "description": "A guest customer record keyed by 10-digit phone number storing only latest name, email, and delivery address.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "phone": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "email": { "type": "string", "maxLength": 120 },
+        "address": { "type": "string", "maxLength": 300 },
+        "totalOrders": { "type": "number" },
+        "lastOrderDate": { "type": "string" }
+      },
+      "required": ["phone", "name"]
     }
   },
   "firestore": {
@@ -173,6 +188,12 @@
         "$ref": "#/entities/Settings"
       },
       "description": "Store configuration and categories"
+    },
+    "/guests/{phone}": {
+      "schema": {
+        "$ref": "#/entities/GuestUser"
+      },
+      "description": "Guest user records keyed by 10-digit mobile number"
     }
   }
 }

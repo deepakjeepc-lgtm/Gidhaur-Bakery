@@ -41,7 +41,9 @@ export const DEFAULT_CATEGORIES = [
   'Kids Zone Treats',
   'Custom Theme Cakes',
   'Fruit Juice',
-  'Cream'
+  'Cream',
+  'Butter',
+  'Cheese'
 ];
 
 export const DEFAULT_CATEGORY_ICONS: Record<string, CategoryDetail> = {
@@ -63,6 +65,7 @@ export const DEFAULT_CATEGORY_ICONS: Record<string, CategoryDetail> = {
   'Ice Creams & Sundaes': { name: 'Ice Creams & Sundaes', iconType: 'lucide', iconValue: 'IceCream' },
   'Chocolates': { name: 'Chocolates', iconType: 'lucide', iconValue: 'Candy' },
   'Traditional Sweets & Mithai': { name: 'Traditional Sweets & Mithai', iconType: 'lucide', iconValue: 'Lollipop' },
+  'Sweets': { name: 'Sweets', iconType: 'lucide', iconValue: 'Lollipop' },
   'Desserts': { name: 'Desserts', iconType: 'lucide', iconValue: 'IceCream2' },
   'Party & Decoration': { name: 'Party & Decoration', iconType: 'lucide', iconValue: 'PartyPopper' },
   'Birthday & Anniversary': { name: 'Birthday & Anniversary', iconType: 'lucide', iconValue: 'Gift' },
@@ -82,7 +85,9 @@ export const DEFAULT_CATEGORY_ICONS: Record<string, CategoryDetail> = {
   'Kids Zone Treats': { name: 'Kids Zone Treats', iconType: 'lucide', iconValue: 'Candy' },
   'Custom Theme Cakes': { name: 'Custom Theme Cakes', iconType: 'lucide', iconValue: 'Cake' },
   'Fruit Juice': { name: 'Fruit Juice', iconType: 'lucide', iconValue: 'GlassWater' },
-  'Cream': { name: 'Cream', iconType: 'lucide', iconValue: 'IceCream' }
+  'Cream': { name: 'Cream', iconType: 'lucide', iconValue: 'IceCream' },
+  'Butter': { name: 'Butter', iconType: 'lucide', iconValue: 'Layers' },
+  'Cheese': { name: 'Cheese', iconType: 'lucide', iconValue: 'Milk' }
 };
 
 export interface CategoryDetail {
@@ -140,7 +145,13 @@ export const getCachedCategories = (): string[] => {
     if (saved) {
       const parsed = JSON.parse(saved);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed;
+        const merged = [...parsed];
+        for (const reqCat of ['Cream', 'Butter', 'Cheese']) {
+          if (!merged.some((c) => String(c).trim().toLowerCase() === reqCat.toLowerCase())) {
+            merged.push(reqCat);
+          }
+        }
+        return merged;
       }
     }
   } catch (e) {

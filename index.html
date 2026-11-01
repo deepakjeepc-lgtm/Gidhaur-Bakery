@@ -11,7 +11,7 @@
     <meta name="theme-color" id="app-theme-color" content="#ffffff" />
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#ffffff" />
-    <meta name="navigation-bar-color" id="app-nav-bar-color" content="#f6f8fb" />
+    <meta name="navigation-bar-color" id="app-nav-bar-color" content="#ffffff" />
     <meta name="color-scheme" content="light" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -21,6 +21,8 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=3" />
     <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png?v=3" />
     <link rel="shortcut icon" type="image/png" href="/icon-192.png?v=3" />
+    <!-- Preload Gidhaur Bakery Real Coin Asset for zero-lag instant display across screens -->
+    <link rel="preload" as="image" href="/assets/aistudio/coin_c4b018a7.png" type="image/png" fetchpriority="high" />
 
     <!-- Official Google Web Fonts for LEKHIX & Gidhaur Typographic Engine -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -36,7 +38,7 @@
       }
     </script>
   </head>
-  <body class="bg-[#f6f8fb] text-[#1e2022] antialiased selection:bg-slate-200 selection:text-slate-900">
+  <body class="bg-[#FFFFFF] text-[#1e2022] antialiased selection:bg-slate-200 selection:text-slate-900">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

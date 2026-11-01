@@ -28,8 +28,10 @@ import {
   recordDeletedProduct,
   unblacklistProduct,
   sanitizeProducts,
-  saveProductsToIndexedDB
+  saveProductsToIndexedDB,
+  recordStockOverrides
 } from '../../services/productService';
+import { getStaffAuthHeaders } from '../../utils/securityClient';
 import { cleanupProductImages } from '../../services/storageCleanupService';
 import {
   getCachedCategories,
@@ -87,6 +89,61 @@ const ProductRowCard = memo<ProductRowCardProps>(({
   const isPinned = Boolean(product.isFeatured || product.isPinnedToFront);
   const isAvailable = product.available !== false;
 
+  // Native iOS Swipe-Left Quick Actions state
+  const [swipeOffset, setSwipeOffset] = useState(0);
+  const [isSwiping, setIsSwiping] = useState(false);
+  const touchStartRef = useRef<{ x: number; y: number; startOffset: number; lockedAxis: 'x' | 'y' | null } | null>(null);
+  const SWIPE_ACTION_WIDTH = 168; // 2 buttons (Mark Out + Delete)
+
+  const handleRowTouchStart = useCallback((e: React.TouchEvent) => {
+    if (e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    touchStartRef.current = {
+      x: touch.clientX,
+      y: touch.clientY,
+      startOffset: swipeOffset,
+      lockedAxis: null,
+    };
+  }, [swipeOffset]);
+
+  const handleRowTouchMove = useCallback((e: React.TouchEvent) => {
+    if (!touchStartRef.current || e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    const deltaX = touch.clientX - touchStartRef.current.x;
+    const deltaY = touch.clientY - touchStartRef.current.y;
+
+    if (!touchStartRef.current.lockedAxis) {
+      if (Math.abs(deltaX) < 8 && Math.abs(deltaY) < 8) return;
+      touchStartRef.current.lockedAxis = Math.abs(deltaX) > Math.abs(deltaY) ? 'x' : 'y';
+    }
+
+    if (touchStartRef.current.lockedAxis === 'x') {
+      setIsSwiping(true);
+      const rawOffset = touchStartRef.current.startOffset + deltaX;
+      // Allow swiping left up to -SWIPE_ACTION_WIDTH with slight rubber-band resistance
+      const clamped = Math.max(-SWIPE_ACTION_WIDTH - 24, Math.min(0, rawOffset));
+      setSwipeOffset(clamped);
+    }
+  }, []);
+
+  const handleRowTouchEnd = useCallback(() => {
+    if (!touchStartRef.current) return;
+    setIsSwiping(false);
+    if (swipeOffset < -SWIPE_ACTION_WIDTH / 2.4) {
+      setSwipeOffset(-SWIPE_ACTION_WIDTH);
+      triggerHaptic('selection');
+    } else {
+      setSwipeOffset(0);
+    }
+    touchStartRef.current = null;
+  }, [swipeOffset]);
+
+  const closeSwipeDrawer = useCallback(() => {
+    if (swipeOffset !== 0) {
+      setSwipeOffset(0);
+    }
+  }, [swipeOffset]);
+
   const thumb = useMemo(() => {
     const isVegSalad = (url?: string) => !url || url.includes('photo-1546069901-ba9599a7e63c');
     let t = product.imageUrl && !isVegSalad(product.imageUrl) ? product.imageUrl : '';
@@ -103,231 +160,254 @@ const ProductRowCard = memo<ProductRowCardProps>(({
     <div
       data-product-index={idx}
       draggable
-      onDragStart={(e) => onDragStart(e, idx)}
+      onDragStart={(e) => {
+        closeSwipeDrawer();
+        onDragStart(e, idx);
+      }}
       onDragOver={(e) => onDragOver(e, idx)}
       onDrop={(e) => onDrop(e, idx)}
       onDragEnd={onDragEnd}
-      className={`border select-none p-2.5 sm:p-3 ${
-        isDragOver
-          ? 'border-[#FFFFFF] bg-[#242427]'
-          : isDragging
-          ? 'opacity-40 border-[#3F3F46] bg-[#18181B]'
-          : !isAvailable
-          ? 'bg-[#121212] border-[#27272A]'
-          : isPinned
-          ? 'bg-[#18181B] border-[#3F3F46] hover:bg-[#242427]'
-          : 'bg-[#18181B] border-[#27272A] hover:bg-[#242427] hover:border-[#3F3F46]'
-      }`}
+      className="relative overflow-hidden rounded-[16px] select-none"
       style={{
         contentVisibility: isDragging || isDragOver ? 'visible' : 'auto',
-        containIntrinsicSize: '100px',
+        containIntrinsicSize: '92px',
       }}
     >
-      <div className="flex flex-col sm:flex-row items-start gap-3">
-        {/* Left: Drag Handle + Rank + Compact Square Thumbnail */}
-        <div className="flex items-start gap-2.5 shrink-0 w-full sm:w-auto">
-          <div className="flex flex-col items-center gap-1 pt-0.5 shrink-0">
-            <div
-              onTouchStart={(e) => onTouchStartDrag(e, idx)}
-              className="p-1 text-[#71717A] hover:text-[#FFFFFF] hover:bg-[#242427] cursor-grab active:cursor-grabbing touch-none select-none"
-              title="Hold & drag to reorder position"
-              aria-label={`Drag ${product.name} to reorder`}
-            >
-              <GripVertical className="w-3.5 h-3.5" />
-            </div>
-            <span
-              className="text-[11px] font-mono font-bold tabular-nums px-1.5 py-0.2 bg-[#0A0A0A] border border-[#27272A] text-[#71717A]"
-              title={`Position #${idx + 1}`}
-            >
-              #{idx + 1}
-            </span>
-          </div>
+      {/* Native iOS Swipe-Left Revealed Quick Action Tray ('Mark Out' & 'Delete') */}
+      <div
+        className={`absolute inset-y-0 right-0 flex items-stretch z-0 transition-opacity duration-150 ${
+          swipeOffset < -4 ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+        }`}
+        style={{ width: `${SWIPE_ACTION_WIDTH}px` }}
+        aria-hidden={swipeOffset === 0}
+      >
+        <button
+          type="button"
+          onClick={() => {
+            triggerHaptic('medium');
+            onToggleAvailability(product);
+            setSwipeOffset(0);
+          }}
+          className={`flex-1 flex flex-col items-center justify-center gap-1 px-2 text-white font-semibold text-[12px] tracking-[-0.01em] transition-colors cursor-pointer ${
+            isAvailable ? 'bg-[#FF9500] hover:bg-[#E08600]' : 'bg-[#34C759] hover:bg-[#2DB14E]'
+          }`}
+        >
+          <Ban className="w-4 h-4 text-white" />
+          <span>{isAvailable ? 'Mark Out' : 'In Stock'}</span>
+        </button>
 
-          <div className="flex flex-col items-center shrink-0">
-            {!isAvailable && (
-              <div className="w-14 sm:w-16 bg-[#EF4444]/15 border border-[#EF4444]/50 text-[#EF4444] font-mono text-[9px] font-bold uppercase tracking-[0.08em] text-center py-0.2 mb-1">
-                SOLD OUT
+        <button
+          type="button"
+          onClick={() => {
+            triggerHaptic('warning');
+            onDelete(product);
+            setSwipeOffset(0);
+          }}
+          className="flex-1 flex flex-col items-center justify-center gap-1 px-2 bg-[#FF3B30] hover:bg-[#D70015] text-white font-semibold text-[12px] tracking-[-0.01em] transition-colors cursor-pointer rounded-r-[16px]"
+        >
+          <Trash2 className="w-4 h-4 text-white" />
+          <span>Delete</span>
+        </button>
+      </div>
+
+      {/* Foreground Sleek macOS Horizontal Split Row Card */}
+      <div
+        onTouchStart={handleRowTouchStart}
+        onTouchMove={handleRowTouchMove}
+        onTouchEnd={handleRowTouchEnd}
+        onClick={() => {
+          if (swipeOffset < -10) closeSwipeDrawer();
+        }}
+        className={`relative z-10 flex flex-col md:flex-row md:items-center md:justify-between gap-4 p-3.5 bg-[#FFFFFF] backdrop-blur-none border rounded-[16px] transition-all ${
+          isSwiping ? 'duration-0' : 'duration-200 ease-out'
+        } ${
+          isDragOver
+            ? 'border-[#007AFF] bg-[#F2F7FF] shadow-[0_4px_12px_rgba(0,122,255,0.12)]'
+            : isDragging
+            ? 'opacity-45 border-[#D1D1D6] bg-[#FFFFFF] shadow-[0_1px_2px_rgba(0,0,0,0.04)]'
+            : 'border-[#E5E5EA] hover:border-[#D1D1D6] shadow-[0_1px_2px_rgba(0,0,0,0.03)]'
+        }`}
+        style={{
+          transform: swipeOffset !== 0 ? `translate3d(${swipeOffset}px, 0, 0)` : undefined,
+        }}
+      >
+        {/* Left + Center Wrapper */}
+        <div className="flex items-center gap-3.5 min-w-0 flex-1">
+          {/* Left Section: Drag Handle + Rank + Photo */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <div className="flex flex-col items-center justify-center gap-1.5 shrink-0">
+              <div
+                onTouchStart={(e) => {
+                  e.stopPropagation();
+                  onTouchStartDrag(e, idx);
+                }}
+                className="p-1 text-[#636366] hover:text-[#1D1D1F] hover:bg-[#F2F2F7] rounded-[6px] cursor-grab active:cursor-grabbing touch-none select-none transition-colors"
+                title="Hold & drag to reorder position"
+                aria-label={`Drag ${product.name} to reorder`}
+              >
+                <GripVertical className="w-3.5 h-3.5" />
               </div>
-            )}
-            <div className={`relative w-14 h-14 sm:w-16 sm:h-16 aspect-square border overflow-hidden flex items-center justify-center shrink-0 ${
-              !isAvailable ? 'border-[#27272A] bg-[#0A0A0A]' : 'border-[#27272A] bg-[#121212]'
-            }`}>
+              <span
+                className="bg-[#F2F2F7] text-[#636366] font-semibold text-[11px] px-2 py-0.5 rounded-[6px] tabular-nums"
+                title={`Position #${idx + 1}`}
+              >
+                #{idx + 1}
+              </span>
+            </div>
+
+            <div className="relative w-16 h-16 rounded-[12px] overflow-hidden border border-[#E5E5EA] bg-[#F2F2F7] flex items-center justify-center shrink-0">
               {thumb ? (
                 <img
                   src={thumb}
                   alt={product.name}
                   className={`w-full h-full ${
-                    product.imageFit === 'contain' ? 'object-contain p-1 bg-[#121212]' : 'object-cover bg-[#121212]'
-                  } ${!isAvailable ? 'opacity-50 grayscale' : ''}`}
+                    product.imageFit === 'contain' ? 'object-contain p-1 bg-white' : 'object-cover'
+                  } ${!isAvailable ? 'opacity-45 grayscale' : ''}`}
                   referrerPolicy="no-referrer"
                   loading="lazy"
                   decoding="async"
                 />
               ) : (
-                <span className="text-xs font-mono font-bold text-[#71717A] uppercase tracking-[0.08em]">
+                <span className="text-[12px] font-semibold text-[#636366]">
                   {product.name.slice(0, 2)}
                 </span>
               )}
-              {product.images && product.images.length > 1 && (
-                <span className="absolute bottom-0.5 right-0.5 bg-[#0A0A0A] border border-[#27272A] text-[#FFFFFF] text-[9px] font-mono font-bold px-1 py-0.2">
-                  {product.images.length} IMG
+              {!isAvailable && (
+                <span className="absolute inset-x-0 bottom-0 bg-[#FF3B30] text-white font-semibold text-[10px] text-center py-0.5 leading-tight">
+                  Sold Out
+                </span>
+              )}
+              {isAvailable && product.images && product.images.length > 1 && (
+                <span className="absolute bottom-1 right-1 bg-[#FFFFFF] border border-[#E5E5EA] text-[#1D1D1F] text-[10px] font-semibold px-1.5 py-0.2 rounded-[5px]">
+                  {product.images.length}
                 </span>
               )}
             </div>
           </div>
 
-          {/* Mobile-only quick title beside image for compact screens */}
-          <div className="sm:hidden flex-1 min-w-0">
-            <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.12em] text-[#A1A1AA]">
-              <span className="text-[#A1A1AA]">{product.category}</span>
-              <span>·</span>
-              <span className={product.isVegetarian !== false ? 'text-[#10B981]' : 'text-[#EF4444]'}>
-                {product.isNonFood ? 'NON-FOOD' : product.isVegetarian !== false ? 'PURE VEG' : 'NON-VEG'}
-              </span>
-              {product.groupId && (
-                <>
-                  <span>·</span>
-                  <span className="text-[#FFFFFF] font-mono font-semibold">
-                    {product.groupName?.trim().split(/\s+/)[0] || 'LINKED'}
-                  </span>
-                </>
-              )}
-            </div>
-            <h3 className="mt-1 font-['Plus_Jakarta_Sans',sans-serif] font-semibold text-[15px] text-[#FFFFFF] tracking-[-0.01em] leading-[1.35]">
-              {product.name}
-            </h3>
-            {product.description && (
-              <p className="mt-1 text-[11px] text-[#A1A1AA] line-clamp-1 leading-relaxed">{product.description}</p>
-            )}
-          </div>
-        </div>
-
-        {/* Center + Right Details Column */}
-        <div className="flex-1 min-w-0 w-full flex flex-col justify-between">
-          <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-2.5">
-            {/* Desktop Metadata Kicker & Title */}
-            <div className="hidden sm:block min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.12em] text-[#A1A1AA]">
-                <span className="text-[#A1A1AA]">{product.category}</span>
-                <span>·</span>
-                <span className={product.isVegetarian !== false ? 'text-[#10B981]' : 'text-[#EF4444]'}>
-                  {product.isNonFood ? 'NON-FOOD' : product.isVegetarian !== false ? 'PURE VEG' : 'STANDARD'}
-                </span>
-                {typeof product.prepTimeMinutes === 'number' && product.prepTimeMinutes > 0 && (
-                  <>
-                    <span>·</span>
-                    <span>{product.prepTimeMinutes} MIN PREP</span>
-                  </>
-                )}
-                {product.groupId && (
-                  <>
-                    <span>·</span>
-                    <span className="text-[#FFFFFF] font-mono font-semibold">
-                      {product.groupName || 'LINKED'}
-                      {product.groupVariantLabel ? ` (${product.groupVariantLabel})` : ''}
-                    </span>
-                  </>
-                )}
-              </div>
-
-              <h3 className="mt-1 font-['Plus_Jakarta_Sans',sans-serif] font-semibold text-[15px] sm:text-[16px] text-[#FFFFFF] tracking-[-0.01em] leading-[1.35]">
+          {/* Center Section: Line 1 (Product Title + Inline Badges) & Line 2 (Crisp White Bordered Price Chips) */}
+          <div className="min-w-0 flex-1 space-y-2">
+            {/* Line 1: Product Title First + Distinct Inline Badges */}
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="font-bold text-[16px] text-[#1D1D1F] tracking-[-0.015em] leading-snug">
                 {product.name}
               </h3>
 
-              {product.description && (
-                <p className="mt-1 text-xs text-[#A1A1AA] max-w-2xl leading-relaxed line-clamp-2">
-                  {product.description}
-                </p>
+              {/* Category Badge */}
+              <span className="bg-[#F2F2F7] text-[#48484A] font-semibold text-[11px] px-2.5 py-0.5 rounded-[6px]">
+                {product.category}
+              </span>
+
+              {/* Pure Veg / Non-Veg / Non-Food Badge */}
+              {product.isNonFood ? (
+                <span className="bg-[#007AFF]/10 text-[#007AFF] border border-[#007AFF]/25 font-semibold text-[11px] px-2 py-0.5 rounded-[6px]">
+                  Non-Food
+                </span>
+              ) : product.isVegetarian !== false ? (
+                <span className="bg-[#34C759]/12 text-[#248A3D] border border-[#34C759]/25 font-semibold text-[11px] px-2 py-0.5 rounded-[6px]">
+                  Pure Veg
+                </span>
+              ) : (
+                <span className="bg-[#FF3B30]/10 text-[#D70015] border border-[#FF3B30]/25 font-semibold text-[11px] px-2 py-0.5 rounded-[6px]">
+                  Non-Veg
+                </span>
+              )}
+
+              {/* Prep Time Badge */}
+              {typeof product.prepTimeMinutes === 'number' && product.prepTimeMinutes > 0 && (
+                <span className="bg-[#F9F9FB] text-[#636366] border border-[#E5E5EA] font-medium text-[11px] px-2 py-0.5 rounded-[6px]">
+                  {product.prepTimeMinutes} min prep
+                </span>
+              )}
+
+              {/* Linked Variant Group Badge */}
+              {product.groupId && (
+                <span className="bg-[#007AFF]/10 text-[#007AFF] border border-[#007AFF]/20 font-semibold text-[11px] px-2 py-0.5 rounded-[6px]">
+                  {product.groupName || 'Linked'}
+                  {product.groupVariantLabel ? ` (${product.groupVariantLabel})` : ''}
+                </span>
               )}
             </div>
 
-            {/* Inline Pricing & All Sizes Breakdown (Matte Minimal Badges with 6px vertical spacing) */}
-            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12px] font-mono font-semibold tabular-nums tracking-[0.04em] lg:justify-end shrink-0">
+            {/* Line 2: Variant Prices / Single Price in Crisp White Bordered Chips */}
+            <div className="flex flex-wrap items-center gap-1.5 tabular-nums">
               {product.variants && product.variants.length > 0 ? (
                 product.variants.map((v, vIdx) => {
                   const vOut = v.available === false;
                   return (
                     <span
                       key={`${v.name}-${vIdx}`}
-                      className={`px-2 py-0.5 border text-[11px] font-mono font-semibold tabular-nums tracking-[0.04em] ${
-                        vOut
-                          ? 'bg-[#0A0A0A] border-[#27272A] text-[#71717A] line-through'
-                          : 'bg-[#0A0A0A] border-[#27272A] text-[#F4F4F5]'
+                      className={`inline-flex items-center gap-1.5 bg-[#FFFFFF] border border-[#E5E5EA] rounded-[7px] px-2.5 py-1 shadow-[0_1px_1px_rgba(0,0,0,0.03)] tabular-nums ${
+                        vOut ? 'opacity-55 line-through' : ''
                       }`}
                     >
-                      {v.name} <strong className="font-mono font-bold text-[#FFFFFF]">₹{v.price}</strong>
+                      <span className="text-[#636366] font-semibold text-[12px]">{v.name}</span>
+                      <strong className="text-[#1D1D1F] font-bold text-[13px]">₹{v.price}</strong>
                     </span>
                   );
                 })
               ) : (
-                <span className="px-2.5 py-0.5 border border-[#27272A] bg-[#0A0A0A] text-[#F4F4F5] font-mono font-semibold text-[12px] tabular-nums tracking-[0.04em]">
-                  PRICE <strong className="font-mono font-bold text-xs sm:text-sm text-[#FFFFFF]">₹{product.price}</strong>
+                <span className="inline-flex items-center gap-1.5 bg-[#FFFFFF] border border-[#E5E5EA] rounded-[7px] px-2.5 py-1 shadow-[0_1px_1px_rgba(0,0,0,0.03)] tabular-nums">
+                  <span className="text-[#636366] font-semibold text-[12px]">Price</span>
+                  <strong className="text-[#1D1D1F] font-bold text-[13px]">₹{product.price}</strong>
                 </span>
               )}
             </div>
           </div>
+        </div>
 
-          {/* Bottom Editorial Action Strip */}
-          <div className="mt-2.5 pt-2 border-t border-[#27272A] flex items-center justify-between gap-4 font-mono">
-            <div className="flex flex-wrap items-center gap-3 sm:gap-5">
-              <button
-                type="button"
-                onClick={() => onEdit(product)}
-                className="inline-flex items-center gap-1.5 text-[#A1A1AA] hover:text-[#FFFFFF] text-[11px] font-bold uppercase tracking-[0.1em] cursor-pointer"
-              >
-                <Edit2 className="w-3.5 h-3.5 text-[#71717A]" />
-                <span>EDIT</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onToggleFeatured(product)}
-                className={`inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.1em] cursor-pointer ${
-                  isPinned ? 'text-[#F59E0B]' : 'text-[#A1A1AA] hover:text-[#F59E0B]'
-                }`}
-                title="Pin or unpin product to front of catalog"
-              >
-                <Star className={`w-3.5 h-3.5 ${isPinned ? 'fill-[#F59E0B] text-[#F59E0B]' : 'text-[#71717A]'}`} />
-                <span>HERO</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onToggleAvailability(product)}
-                className={`inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.1em] cursor-pointer ${
-                  isAvailable
-                    ? 'text-[#10B981] hover:text-[#EF4444]'
-                    : 'text-[#EF4444] hover:text-[#10B981]'
-                }`}
-                title={isAvailable ? 'Click to mark Sold Out' : 'Click to mark back In Stock'}
-              >
-                <Ban className="w-3.5 h-3.5" />
-                <span>{isAvailable ? 'IN STOCK · MARK OUT' : 'SOLD OUT · RESTORE'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onOpenLinkGroup(product)}
-                className={`inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.1em] cursor-pointer ${
-                  product.groupId ? 'text-[#FF5500]' : 'text-[#A1A1AA] hover:text-[#FFFFFF]'
-                }`}
-                title="Link product variants"
-              >
-                <Link2 className="w-3.5 h-3.5 text-[#71717A]" />
-                <span>{product.groupId ? 'LINKED' : 'LINK'}</span>
-              </button>
-            </div>
+        {/* Right Section: Vertically Centered Action Buttons (No Bottom Divider on Desktop) */}
+        <div className="flex flex-wrap items-center justify-between md:justify-end gap-2 shrink-0 md:ml-auto border-t border-[#E5E5EA] pt-2.5 md:border-t-0 md:pt-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onEdit(product)}
+              className="bg-[#007AFF] hover:bg-[#0066D6] text-white font-semibold text-[13px] tracking-[-0.01em] px-3.5 py-1.5 rounded-[8px] shadow-sm active:scale-[0.98] transition-all inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Edit2 className="w-3.5 h-3.5 text-white" />
+              <span>Edit</span>
+            </button>
 
             <button
               type="button"
-              onClick={() => onDelete(product)}
-              className="p-1 text-[#71717A] hover:text-[#EF4444] cursor-pointer shrink-0"
-              title="Delete product permanently"
-              aria-label={`Delete ${product.name}`}
+              onClick={() => onOpenLinkGroup(product)}
+              className="bg-[#F2F2F7] hover:bg-[#E5E5EA] border border-[#E5E5EA] text-[#1D1D1F] font-semibold text-[13px] tracking-[-0.01em] px-3 py-1.5 rounded-[8px] active:scale-[0.98] transition-all inline-flex items-center gap-1.5 cursor-pointer"
+              title="Link product variants"
             >
-              <Trash2 className="w-3.5 h-3.5" />
+              <Link2 className={`w-3.5 h-3.5 ${product.groupId ? 'text-[#007AFF]' : 'text-[#48484A]'}`} />
+              <span>{product.groupId ? 'Linked' : 'Link'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onToggleAvailability(product)}
+              className="bg-[#F2F2F7] hover:bg-[#E5E5EA] border border-[#E5E5EA] text-[#1D1D1F] font-semibold text-[13px] tracking-[-0.01em] px-3 py-1.5 rounded-[8px] active:scale-[0.98] transition-all inline-flex items-center gap-1.5 cursor-pointer"
+              title={isAvailable ? 'Click to mark Sold Out' : 'Click to mark back In Stock'}
+            >
+              <Ban className={`w-3.5 h-3.5 ${isAvailable ? 'text-[#48484A]' : 'text-[#FF3B30]'}`} />
+              <span>{isAvailable ? 'Mark Out' : 'Restore Stock'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onToggleFeatured(product)}
+              className="bg-[#F2F2F7] hover:bg-[#E5E5EA] border border-[#E5E5EA] text-[#1D1D1F] font-semibold text-[13px] tracking-[-0.01em] px-3 py-1.5 rounded-[8px] active:scale-[0.98] transition-all inline-flex items-center gap-1.5 cursor-pointer"
+              title="Pin or unpin product to front of catalog"
+            >
+              <Star className={`w-3.5 h-3.5 ${isPinned ? 'fill-[#FF9500] text-[#FF9500]' : 'text-[#48484A]'}`} />
+              <span>Hero</span>
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => onDelete(product)}
+            className="text-[#8E8E93] hover:text-[#FF3B30] hover:bg-[#FF3B30]/10 font-semibold text-[13px] tracking-[-0.01em] p-2 rounded-[8px] transition-colors cursor-pointer shrink-0"
+            title="Delete product permanently"
+            aria-label={`Delete ${product.name}`}
+          >
+            <Trash2 className="w-4 h-4" />
+          </button>
         </div>
       </div>
     </div>
@@ -336,15 +416,86 @@ const ProductRowCard = memo<ProductRowCardProps>(({
 
 ProductRowCard.displayName = 'ProductRowCard';
 
+const RECENT_SAVED_PRODUCTS_KEY = 'swadeep_recent_saved_products_v1';
+
+function readRecentSavedProducts(): Product[] {
+  try {
+    const raw = localStorage.getItem(RECENT_SAVED_PRODUCTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    let deletedIds = new Set<string>();
+    try {
+      const delRaw = localStorage.getItem('swadeep_deleted_product_ids');
+      if (delRaw) deletedIds = new Set(JSON.parse(delRaw));
+    } catch {}
+    return parsed.filter((p: any) => p && p.id && !deletedIds.has(String(p.id)));
+  } catch {
+    return [];
+  }
+}
+
+function recordRecentSavedProduct(prod: Product): void {
+  try {
+    const existing = readRecentSavedProducts().filter((p) => String(p.id) !== String(prod.id));
+    // Strip any huge raw base64 only if it exceeds localStorage comfort, or keep server URL
+    const compactProd: Product = {
+      ...prod,
+      imageUrl: prod.imageUrl && prod.imageUrl.length > 250000 ? '' : prod.imageUrl,
+      images: Array.isArray(prod.images)
+        ? prod.images.filter((img) => typeof img === 'string' && img.length <= 250000)
+        : undefined,
+    };
+    const next = [compactProd, ...existing].slice(0, 50);
+    localStorage.setItem(RECENT_SAVED_PRODUCTS_KEY, JSON.stringify(next));
+  } catch {}
+}
+
+function removeRecentSavedProduct(id: string): void {
+  try {
+    const existing = readRecentSavedProducts().filter((p) => String(p.id) !== String(id));
+    localStorage.setItem(RECENT_SAVED_PRODUCTS_KEY, JSON.stringify(existing));
+  } catch {}
+}
+
+function mergeProductsWithRecentSaved(incoming: Product[], currentLocal?: Product[]): Product[] {
+  const recent = readRecentSavedProducts();
+  if (recent.length === 0) return incoming;
+  const result = [...incoming];
+  const localMap = new Map<string, Product>();
+  if (Array.isArray(currentLocal)) {
+    for (const lp of currentLocal) {
+      if (lp && lp.id) localMap.set(String(lp.id), lp);
+    }
+  }
+  for (let i = recent.length - 1; i >= 0; i--) {
+    const saved = recent[i];
+    const fullSaved = localMap.get(String(saved.id)) || saved;
+    const idx = result.findIndex((p) => String(p.id) === String(saved.id));
+    if (idx === -1) {
+      result.unshift(fullSaved);
+    } else {
+      // Preserve valid imageUrl if incoming lacks it
+      result[idx] = {
+        ...fullSaved,
+        ...result[idx],
+        imageUrl: result[idx].imageUrl || fullSaved.imageUrl,
+        images: (result[idx].images && result[idx].images!.length > 0) ? result[idx].images : fullSaved.images,
+      };
+    }
+  }
+  return result;
+}
+
 // -------------------------------------------------------------
 export const ProductManagement = React.memo<ProductManagementProps>(({ products, onRefresh, onUpdateProducts }) => {
   // Local optimistic products state for butter-smooth zero-reload reordering
-  const [localProducts, setLocalProducts] = useState<Product[]>(products);
+  const [localProducts, setLocalProducts] = useState<Product[]>(() => mergeProductsWithRecentSaved(products));
   const isDraggingRef = useRef(false);
 
   useEffect(() => {
     if (!isDraggingRef.current) {
-      setLocalProducts(products);
+      setLocalProducts((prev) => mergeProductsWithRecentSaved(products, prev));
     }
   }, [products]);
 
@@ -484,28 +635,32 @@ function cleanPayloadDeep<T>(val: T): T {
       unblacklistProduct(resolvedId, cleanPayload.name);
 
       // 1. Immediate optimistic local update for 0ms perceptible latency
-      try {
-        let currentProds: Product[] = localProducts.length > 0 ? [...localProducts] : [...products];
-        const minOrder = currentProds.reduce((min, p) => Math.min(min, p.sortOrder ?? 100), 100);
-        const updatedItem = {
-          ...cleanPayload,
-          id: resolvedId,
-          sortOrder: isFeatured ? minOrder - 1 : (cleanPayload.sortOrder ?? 100),
-        } as Product;
+      let currentProds: Product[] = localProducts.length > 0 ? [...localProducts] : [...products];
+      const minOrder = currentProds.reduce((min, p) => Math.min(min, p.sortOrder ?? 100), 100);
+      let updatedItem: Product = {
+        ...cleanPayload,
+        id: resolvedId,
+        sortOrder: isFeatured ? minOrder - 1 : (cleanPayload.sortOrder ?? 100),
+      } as Product;
 
-        let itemReplaced = false;
-        if (id) {
-          currentProds = currentProds.map((p) => {
-            if (String(p.id) === String(id)) {
-              itemReplaced = true;
-              return { ...p, ...updatedItem };
-            }
-            return p;
-          });
+      const applyUpdatedItemToCatalog = (itemToApply: Product, baseList: Product[]): Product[] => {
+        let replaced = false;
+        const mapped = baseList.map((p) => {
+          if (String(p.id) === String(resolvedId)) {
+            replaced = true;
+            return { ...p, ...itemToApply };
+          }
+          return p;
+        });
+        if (!replaced) {
+          mapped.unshift(itemToApply);
         }
-        if (!itemReplaced) {
-          currentProds.unshift(updatedItem);
-        }
+        return mapped;
+      };
+
+      try {
+        currentProds = applyUpdatedItemToCatalog(updatedItem, currentProds);
+        recordRecentSavedProduct(updatedItem);
 
         // Update local state immediately so table never drops to 0!
         setLocalProducts(currentProds);
@@ -517,24 +672,40 @@ function cleanPayloadDeep<T>(val: T): T {
           setSearchQuery('');
         }
 
-        // Save to IndexedDB
-        saveProductsToIndexedDB(currentProds).catch(() => {});
+        // Dispatch update event with complete array immediately
+        window.dispatchEvent(new CustomEvent('swadeep_products_updated', { detail: currentProds }));
 
-        // Safe localStorage write
+        // Sync to local server and await converted WebP image URLs so server & client stay 100% in sync
+        try {
+          const res = await fetch('/api/products', {
+            method: 'POST',
+            headers: getStaffAuthHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify(updatedItem),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (data && data.product && data.product.id) {
+              updatedItem = {
+                ...updatedItem,
+                ...data.product,
+              };
+              currentProds = applyUpdatedItemToCatalog(updatedItem, currentProds);
+              recordRecentSavedProduct(updatedItem);
+              setLocalProducts(currentProds);
+              if (onUpdateProducts) onUpdateProducts(currentProds);
+            }
+          }
+        } catch (netErr) {
+          console.warn('Server product sync notice:', netErr);
+        }
+
+        // Save to IndexedDB first, then persist to localStorage so stripped IDB fallback never clobbers server URLs
+        await saveProductsToIndexedDB(currentProds).catch(() => {});
         try {
           localStorage.setItem('swadeep_cached_products', JSON.stringify(currentProds));
         } catch {}
 
-        // Dispatch update event with complete array
         window.dispatchEvent(new CustomEvent('swadeep_products_updated', { detail: currentProds }));
-        if (onRefresh) onRefresh();
-
-        // Sync to local server for zero-latency offline persistence
-        fetch('/api/products', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(updatedItem),
-        }).catch(() => {});
       } catch (err) {
         console.warn('Optimistic product update error:', err);
       }
@@ -542,13 +713,20 @@ function cleanPayloadDeep<T>(val: T): T {
       setSeedSuccessMessage(`✓ "${cleanPayload.name}" ${id ? 'updated' : 'added'} successfully!`);
       setTimeout(() => setSeedSuccessMessage(null), 3500);
 
-      // 2. Persist to Firestore in background (STRICTLY 0 reads, 1 atomic write)
+      // 2. Persist to Firestore in background using converted image URLs (STRICTLY 0 reads, 1 atomic write)
       try {
+        const firestorePayload = cleanPayloadDeep({
+          ...cleanPayload,
+          imageUrl: updatedItem.imageUrl || cleanPayload.imageUrl || '',
+          images: updatedItem.images || cleanPayload.images || [],
+          variants: updatedItem.variants || cleanPayload.variants || [],
+          id: resolvedId,
+          sortOrder: updatedItem.sortOrder,
+        });
         await setDoc(
           newDocRef,
           {
-            ...cleanPayload,
-            id: resolvedId,
+            ...firestorePayload,
             ...(id
               ? { updatedAt: serverTimestamp() }
               : { createdAt: serverTimestamp(), updatedAt: serverTimestamp() }),
@@ -559,15 +737,30 @@ function cleanPayloadDeep<T>(val: T): T {
         console.warn('Firestore product persist notice (saved locally & server):', err?.message || err);
       }
     },
-    [categories, products, localProducts, onRefresh]
+    [categories, products, localProducts, onUpdateProducts]
   );
 
-  // Toggle in-stock status
+  // Toggle in-stock status (0 Firestore writes; synced via localStorage overrides, IndexedDB, and server disk store)
   const handleToggleAvailability = useCallback(
     async (product: Product) => {
+      const nextAvailable = !product.available;
+      const currentQty = typeof product.stockQuantity === 'number' ? product.stockQuantity : (product.available ? 50 : 0);
+      const nextQty = nextAvailable ? (currentQty > 0 ? currentQty : 25) : 0;
+      const nowIso = new Date().toISOString();
+
+      recordStockOverrides({
+        [product.id]: {
+          stockQuantity: nextQty,
+          available: nextAvailable,
+          lastStockUpdated: nowIso,
+        },
+      });
+
       const currentProds = localProducts.length > 0 ? [...localProducts] : [...products];
       const updated = currentProds.map((p) =>
-        p.id === product.id ? { ...p, available: !product.available } : p
+        p.id === product.id
+          ? { ...p, available: nextAvailable, stockQuantity: nextQty, lastStockUpdated: nowIso }
+          : p
       );
       setLocalProducts(updated);
       saveProductsToIndexedDB(updated).catch(() => {});
@@ -576,19 +769,20 @@ function cleanPayloadDeep<T>(val: T): T {
       } catch {}
       window.dispatchEvent(new CustomEvent('swadeep_products_updated', { detail: updated }));
 
-      try {
-        const prodDoc = doc(db, 'products', product.id);
-        await setDoc(
-          prodDoc,
-          {
-            available: !product.available,
-            updatedAt: serverTimestamp(),
-          },
-          { merge: true }
-        );
-      } catch (err: any) {
-        console.warn('Firestore stock update note:', err?.message || err);
-      }
+      fetch('/api/products/batch-stock', {
+        method: 'POST',
+        headers: getStaffAuthHeaders({ 'Content-Type': 'application/json' }),
+        keepalive: true,
+        body: JSON.stringify({
+          updates: [
+            {
+              id: product.id,
+              stockQuantity: nextQty,
+              available: nextAvailable,
+            },
+          ],
+        }),
+      }).catch(() => {});
     },
     [products, localProducts]
   );
@@ -661,7 +855,7 @@ function cleanPayloadDeep<T>(val: T): T {
         try {
           fetch('/api/products/reorder', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: getStaffAuthHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify({
               orders: updatedList.map((p, i) => ({ id: p.id, sortOrder: i + 1 })),
             }),
@@ -877,19 +1071,24 @@ function cleanPayloadDeep<T>(val: T): T {
     const targetName = productToDelete.name;
 
     // 1. Permanent deletion record
+    removeRecentSavedProduct(targetId);
     await recordDeletedProduct(targetId, targetName);
 
     // 2. Local cache cleanup
     try {
-      const cachedStr = localStorage.getItem('swadeep_cached_products');
-      const currentProds: Product[] = cachedStr ? JSON.parse(cachedStr) : [...products];
-      const updated = sanitizeProducts(currentProds.filter((p) => p.id !== targetId));
-      saveProductsToIndexedDB(updated).catch(() => {});
+      const baseList = localProducts.length > 0 ? localProducts : products;
+      const updated = sanitizeProducts(baseList.filter((p) => String(p.id) !== String(targetId)));
+      setLocalProducts(updated);
+      if (onUpdateProducts) onUpdateProducts(updated);
+      await saveProductsToIndexedDB(updated).catch(() => {});
       localStorage.setItem('swadeep_cached_products', JSON.stringify(updated));
       window.dispatchEvent(new CustomEvent('swadeep_products_updated', { detail: updated }));
 
       // Also remove from local server
-      fetch(`/api/products/${encodeURIComponent(targetId)}`, { method: 'DELETE' }).catch(() => {});
+      fetch(`/api/products/${encodeURIComponent(targetId)}`, {
+        method: 'DELETE',
+        headers: getStaffAuthHeaders(),
+      }).catch(() => {});
     } catch {}
 
     // 3. Automatically remove all associated images from Firebase Storage (no orphaned files)
@@ -995,102 +1194,102 @@ function cleanPayloadDeep<T>(val: T): T {
       </div>
 
       {/* Main Catalog View (Persisted in DOM for instant 0ms switching) */}
-      <div className={activeSubView === 'catalog' ? 'space-y-5' : 'hidden'}>
-        {/* Lekhix Editorial Minimal Catalog Header (Direct Canvas + Razor-sharp 1px border divider) */}
-        <div className="pb-4 border-b border-[#27272A] flex flex-col md:flex-row md:items-center justify-between gap-4 text-[#FFFFFF]">
-          <div className="flex flex-wrap items-center gap-3">
-            <h2 className="text-[18px] font-bold uppercase tracking-[0.04em] text-[#FFFFFF] font-['Plus_Jakarta_Sans',sans-serif]">
-              CATALOG
+      <div className={activeSubView === 'catalog' ? 'space-y-4' : 'hidden'}>
+        {/* Apple Solid Bento Card Header */}
+        <div className="bg-[#FFFFFF] backdrop-blur-none border border-[#E5E5EA] rounded-[16px] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className="text-[22px] font-bold text-[#1D1D1F] tracking-[-0.015em]">
+              Catalog
             </h2>
-            <span className="text-[11px] font-mono font-medium text-[#A1A1AA] uppercase tracking-[0.14em]">
-              {localProducts.length} PRODUCTS · {categories.length} CATEGORIES
+            <span className="bg-[#F2F2F7] text-[#1D1D1F] font-semibold text-[12px] px-2.5 py-0.5 rounded-[6px] border border-[#E5E5EA]">
+              {localProducts.length} Products · {categories.length} Categories
             </span>
           </div>
 
-          <div className="flex items-center gap-2.5 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap">
             <button
               type="button"
               onClick={openCategoriesScreen}
-              className="px-4 py-2.5 bg-[#18181D] hover:bg-[#242429] border border-[#2E2E36] hover:border-[#3F3F46] text-[#F5F5F7] text-[11px] font-bold uppercase tracking-[0.18em] flex items-center gap-2 cursor-pointer rounded-none"
+              className="bg-[#F2F2F7] hover:bg-[#E5E5EA] text-[#1D1D1F] font-semibold text-[13px] tracking-[-0.01em] px-3.5 py-1.5 rounded-[8px] border border-[#E5E5EA] active:scale-[0.98] transition-all flex items-center gap-1.5 cursor-pointer"
               id="admin-manage-categories-btn"
             >
-              <Layers className="w-3.5 h-3.5 text-[#A1A1AA] shrink-0" />
-              <span className="tracking-[0.18em]">CATEGORIES ({categories.length})</span>
+              <Layers className="w-3.5 h-3.5 text-[#48484A] shrink-0" />
+              <span>Categories ({categories.length})</span>
             </button>
 
             <button
               type="button"
               onClick={() => openLinkGroup(null)}
-              className="px-4 py-2.5 bg-[#18181D] hover:bg-[#242429] border border-[#2E2E36] hover:border-[#3F3F46] text-[#F5F5F7] text-[11px] font-bold uppercase tracking-[0.18em] flex items-center gap-2 cursor-pointer rounded-none"
+              className="bg-[#F2F2F7] hover:bg-[#E5E5EA] text-[#1D1D1F] font-semibold text-[13px] tracking-[-0.01em] px-3.5 py-1.5 rounded-[8px] border border-[#E5E5EA] active:scale-[0.98] transition-all flex items-center gap-1.5 cursor-pointer"
               id="admin-link-variants-btn"
             >
-              <Link2 className="w-3.5 h-3.5 text-[#A1A1AA] shrink-0" />
-              <span className="tracking-[0.18em]">LINK VARIANTS</span>
+              <Link2 className="w-3.5 h-3.5 text-[#48484A] shrink-0" />
+              <span>Link Variants</span>
             </button>
 
             <button
               type="button"
               onClick={openExtrasScreen}
-              className="px-4 py-2.5 bg-[#18181D] hover:bg-[#242429] border border-[#2E2E36] hover:border-[#3F3F46] text-[#F5F5F7] text-[11px] font-bold uppercase tracking-[0.18em] flex items-center gap-2 cursor-pointer rounded-none"
+              className="bg-[#F2F2F7] hover:bg-[#E5E5EA] text-[#1D1D1F] font-semibold text-[13px] tracking-[-0.01em] px-3.5 py-1.5 rounded-[8px] border border-[#E5E5EA] active:scale-[0.98] transition-all flex items-center gap-1.5 cursor-pointer"
               id="admin-manage-extras-btn"
             >
-              <span className="tracking-[0.18em]">+ EXTRAS</span>
+              <span>+ Extras</span>
             </button>
 
             <button
               type="button"
               onClick={openAddScreen}
-              className="px-5 py-2.5 bg-[#FFFFFF] hover:bg-zinc-200 text-[#111111] text-[11px] font-bold uppercase tracking-[0.18em] flex items-center gap-2 cursor-pointer border border-[#FFFFFF] shrink-0 rounded-none"
+              className="bg-[#007AFF] hover:bg-[#0066D6] text-white font-semibold text-[13px] tracking-[-0.01em] px-4 py-1.5 rounded-[8px] shadow-[0_1px_2px_rgba(0,122,255,0.2)] active:scale-[0.98] transition-all flex items-center gap-1.5 cursor-pointer shrink-0"
               id="admin-add-product-btn"
             >
-              <Plus className="w-3.5 h-3.5 stroke-[3] shrink-0" />
-              <span className="tracking-[0.18em]">ADD PRODUCT</span>
+              <Plus className="w-3.5 h-3.5 stroke-[2.5] text-white shrink-0" />
+              <span>Add Product</span>
             </button>
           </div>
         </div>
 
         {seedSuccessMessage && (
-          <div className="p-3 bg-[#18181B] border border-[#10B981] text-[#FFFFFF] text-xs font-mono font-bold flex items-center justify-between gap-2">
+          <div className="p-3 bg-[#FFFFFF] backdrop-blur-none border border-[#E5E5EA] rounded-[16px] shadow-[0_1px_2px_rgba(0,0,0,0.04)] text-[#1D1D1F] text-[13px] font-semibold flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-[#34C759] shrink-0" />
               <span>{seedSuccessMessage}</span>
             </div>
             <button
               type="button"
               onClick={() => setSeedSuccessMessage(null)}
-              className="text-[#A1A1AA] hover:text-[#FFFFFF] cursor-pointer"
+              className="text-[#48484A] hover:text-[#1D1D1F] font-semibold text-[13px] tracking-[-0.01em] cursor-pointer p-1 rounded-[6px] hover:bg-[#F2F2F7] transition-colors"
             >
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
         )}
 
-        {/* Lekhix Editorial Category Filter Strip & Search (Pure Matte Black with Breathable Spacing) */}
-        <div className="pb-3 border-b border-[#27272A] flex flex-col lg:flex-row lg:items-center justify-between gap-4 text-[#FFFFFF]">
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar font-mono text-[11px]">
+        {/* iOS Flat Segmented Category Filter Track & Search */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="bg-[#E5E5EA]/70 p-1 rounded-[10px] flex gap-1 overflow-x-auto no-scrollbar">
             <button
               type="button"
               onClick={() => setSelectedCategory('All')}
-              className={`px-3 py-1.5 border whitespace-nowrap cursor-pointer font-bold uppercase tracking-[0.08em] rounded-none ${
+              className={
                 selectedCategory === 'All'
-                  ? 'border-[#FFFFFF] bg-[#FFFFFF] text-[#0A0A0A]'
-                  : 'border-[#27272A] bg-[#18181B] text-[#A1A1AA] hover:text-[#FFFFFF] hover:bg-[#242427] font-medium'
-              }`}
+                  ? 'apple-seg-pill bg-[#FFFFFF] text-[#1D1D1F] font-bold text-[13px] tracking-[-0.01em] px-3.5 py-1 rounded-[7px] shadow-[0_1px_2px_rgba(0,0,0,0.08)] whitespace-nowrap cursor-pointer transition-all'
+                  : 'text-[#48484A] font-semibold text-[13px] tracking-[-0.01em] px-3.5 py-1 rounded-[7px] hover:text-[#1D1D1F] transition-all whitespace-nowrap cursor-pointer'
+              }
             >
-              ALL ({localProducts.length})
+              All ({localProducts.length})
             </button>
 
             {featuredCount > 0 && (
               <button
                 type="button"
                 onClick={() => setSelectedCategory('Featured')}
-                className={`px-3 py-1.5 border whitespace-nowrap cursor-pointer font-bold uppercase tracking-[0.08em] rounded-none ${
+                className={
                   selectedCategory === 'Featured'
-                    ? 'border-[#FFFFFF] bg-[#FFFFFF] text-[#0A0A0A]'
-                    : 'border-[#27272A] bg-[#18181B] text-[#A1A1AA] hover:text-[#FFFFFF] hover:bg-[#242427] font-medium'
-                }`}
+                    ? 'apple-seg-pill bg-[#FFFFFF] text-[#1D1D1F] font-bold text-[13px] tracking-[-0.01em] px-3.5 py-1 rounded-[7px] shadow-[0_1px_2px_rgba(0,0,0,0.08)] whitespace-nowrap cursor-pointer transition-all'
+                    : 'text-[#48484A] font-semibold text-[13px] tracking-[-0.01em] px-3.5 py-1 rounded-[7px] hover:text-[#1D1D1F] transition-all whitespace-nowrap cursor-pointer'
+                }
               >
-                ★ HERO ({featuredCount})
+                ★ Hero ({featuredCount})
               </button>
             )}
 
@@ -1102,13 +1301,13 @@ function cleanPayloadDeep<T>(val: T): T {
                   key={cat}
                   type="button"
                   onClick={() => setSelectedCategory(cat)}
-                  className={`px-3 py-1.5 border whitespace-nowrap cursor-pointer uppercase tracking-[0.08em] rounded-none ${
+                  className={
                     isSelected
-                      ? 'border-[#FFFFFF] bg-[#FFFFFF] text-[#0A0A0A] font-bold'
-                      : 'border-[#27272A] bg-[#18181B] text-[#A1A1AA] hover:text-[#FFFFFF] hover:bg-[#242427] font-medium'
-                  }`}
+                      ? 'apple-seg-pill bg-[#FFFFFF] text-[#1D1D1F] font-bold text-[13px] tracking-[-0.01em] px-3.5 py-1 rounded-[7px] shadow-[0_1px_2px_rgba(0,0,0,0.08)] whitespace-nowrap cursor-pointer transition-all'
+                      : 'text-[#48484A] font-semibold text-[13px] tracking-[-0.01em] px-3.5 py-1 rounded-[7px] hover:text-[#1D1D1F] transition-all whitespace-nowrap cursor-pointer'
+                  }
                 >
-                  {cat.toUpperCase()} ({count})
+                  {cat} ({count})
                 </button>
               );
             })}
@@ -1116,30 +1315,30 @@ function cleanPayloadDeep<T>(val: T): T {
             <button
               type="button"
               onClick={() => setSelectedCategory('SoldOut')}
-              className={`px-3 py-1.5 border whitespace-nowrap cursor-pointer uppercase tracking-[0.08em] rounded-none ${
+              className={
                 selectedCategory === 'SoldOut'
-                  ? 'border-[#EF4444] bg-[#EF4444] text-[#FFFFFF] font-bold'
-                  : 'border-[#27272A] bg-[#18181B] text-[#A1A1AA] hover:text-[#EF4444] font-medium'
-              }`}
+                  ? 'apple-seg-pill bg-[#FFFFFF] text-[#1D1D1F] font-bold text-[13px] tracking-[-0.01em] px-3.5 py-1 rounded-[7px] shadow-[0_1px_2px_rgba(0,0,0,0.08)] whitespace-nowrap cursor-pointer transition-all'
+                  : 'text-[#48484A] font-semibold text-[13px] tracking-[-0.01em] px-3.5 py-1 rounded-[7px] hover:text-[#1D1D1F] transition-all whitespace-nowrap cursor-pointer'
+              }
             >
-              SOLD OUT ({soldOutCount})
+              Sold Out ({soldOutCount})
             </button>
           </div>
 
-          <div className="relative w-full lg:w-72 shrink-0 font-mono">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[#71717A] pointer-events-none" />
+          <div className="relative w-full lg:w-72 shrink-0">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[#48484A] pointer-events-none" />
             <input
               type="text"
-              placeholder="FILTER CATALOG..."
+              placeholder="Search products..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-7 py-2 bg-[#121212] border border-[#27272A] focus:border-[#FFFFFF] text-[11px] font-mono font-medium text-[#FFFFFF] placeholder:text-[#71717A] placeholder:font-mono placeholder:uppercase placeholder:tracking-[0.1em] focus:outline-none uppercase tracking-[0.1em] rounded-none"
+              className="w-full pl-9 pr-7 py-1.5 bg-[#FFFFFF] border border-[#D1D1D6] focus:border-[#007AFF] focus:ring-2 focus:ring-[#007AFF]/20 rounded-[8px] text-[13px] font-medium text-[#1D1D1F] placeholder-[#8E8E93] focus:outline-none transition-all"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-[#71717A] hover:text-[#FFFFFF] cursor-pointer"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-[#48484A] hover:text-[#1D1D1F] font-semibold text-[13px] tracking-[-0.01em] cursor-pointer"
                 title="Clear search"
               >
                 <X className="w-3.5 h-3.5" />
@@ -1150,25 +1349,25 @@ function cleanPayloadDeep<T>(val: T): T {
 
       {/* Single-Column (1-Product-Per-Row) Structured List */}
       {sortedProducts.length === 0 ? (
-        <div className="bg-[#18181B] border border-[#27272A] p-10 text-center space-y-3">
-          <div className="w-10 h-10 border border-[#27272A] bg-[#121212] flex items-center justify-center text-[#71717A] mx-auto">
+        <div className="bg-[#FFFFFF] backdrop-blur-none border border-[#E5E5EA] rounded-[16px] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-10 text-center space-y-3">
+          <div className="w-10 h-10 rounded-[10px] border border-[#E5E5EA] bg-[#F2F2F7] flex items-center justify-center text-[#48484A] mx-auto">
             <ImageIcon className="w-5 h-5" />
           </div>
-          <h3 className="font-bold text-[#FFFFFF] text-sm uppercase tracking-[0.06em]">NO MATCHING ITEMS</h3>
+          <h3 className="font-bold text-[#1D1D1F] text-[16px] tracking-[-0.015em]">No Matching Products</h3>
           {products.length === 0 && (
             <button
               type="button"
               onClick={openAddScreen}
-              className="mt-2 px-4 py-2 bg-[#FF5500] hover:bg-[#e04b00] text-[#FFFFFF] font-bold text-[11px] font-mono uppercase tracking-[0.06em] cursor-pointer inline-flex items-center gap-1.5 border border-[#FF5500]"
+              className="mt-2 bg-[#007AFF] hover:bg-[#0066D6] text-white font-semibold text-[13px] tracking-[-0.01em] px-4 py-1.5 rounded-[8px] shadow-[0_1px_2px_rgba(0,122,255,0.2)] active:scale-[0.98] transition-all cursor-pointer inline-flex items-center gap-1.5"
             >
-              <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-              <span>ADD FIRST PRODUCT</span>
+              <Plus className="w-3.5 h-3.5 stroke-[2.5] text-white" />
+              <span>Add First Product</span>
             </button>
           )}
         </div>
       ) : (
         <div
-          className="space-y-2.5"
+          className="space-y-3"
           onTouchMove={handleProductTouchMove}
           onTouchEnd={handleProductTouchEnd}
           onTouchCancel={handleProductTouchEnd}
@@ -1195,15 +1394,15 @@ function cleanPayloadDeep<T>(val: T): T {
         </div>
       )}
 
-      {/* Delete Confirmation Modal (Pure Matte Black) */}
+      {/* Delete Confirmation Modal (Apple Solid White Bento Card) */}
       {productToDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80">
-          <div className="bg-[#18181B] border border-[#EF4444] max-w-sm w-full p-5 space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/35">
+          <div className="bg-[#FFFFFF] backdrop-blur-none border border-[#E5E5EA] rounded-[16px] shadow-[0_8px_24px_rgba(0,0,0,0.12)] max-w-sm w-full p-5 space-y-4">
             <div className="space-y-1">
-              <span className="text-[10px] font-mono font-bold uppercase tracking-[0.14em] text-[#EF4444] block">
-                PERMANENT DELETION
+              <span className="text-[12px] font-semibold text-[#FF3B30] block">
+                Permanent Deletion
               </span>
-              <h3 className="font-bold text-[#FFFFFF] text-base">
+              <h3 className="font-bold text-[#1D1D1F] text-[16px] tracking-[-0.015em]">
                 Delete &quot;{productToDelete.name}&quot;?
               </h3>
             </div>
@@ -1211,7 +1410,7 @@ function cleanPayloadDeep<T>(val: T): T {
               <button
                 type="button"
                 onClick={() => setProductToDelete(null)}
-                className="flex-1 py-2 border border-[#27272A] bg-[#121212] text-[#FFFFFF] font-bold text-[11px] font-mono uppercase tracking-[0.06em] hover:bg-[#242427] cursor-pointer"
+                className="flex-1 py-1.5 bg-[#F2F2F7] hover:bg-[#E5E5EA] text-[#1D1D1F] font-semibold text-[13px] tracking-[-0.01em] rounded-[8px] border border-[#E5E5EA] active:scale-[0.98] transition-all cursor-pointer"
               >
                 Cancel
               </button>
@@ -1219,7 +1418,7 @@ function cleanPayloadDeep<T>(val: T): T {
                 type="button"
                 onClick={handleDeleteProduct}
                 disabled={isDeleting}
-                className="flex-1 py-2 bg-[#EF4444] hover:bg-[#dc2626] text-[#FFFFFF] font-bold text-[11px] font-mono uppercase tracking-[0.06em] cursor-pointer disabled:opacity-50 border border-[#EF4444]"
+                className="flex-1 py-1.5 bg-[#FF3B30] hover:bg-[#D70015] text-white font-semibold text-[13px] tracking-[-0.01em] rounded-[8px] active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50"
               >
                 {isDeleting ? 'Deleting...' : 'Delete'}
               </button>

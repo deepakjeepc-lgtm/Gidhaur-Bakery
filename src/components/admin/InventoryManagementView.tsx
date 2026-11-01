@@ -33,6 +33,7 @@ interface InventoryManagementViewProps {
   products: Product[];
   categories?: string[];
   onRefreshCatalog?: () => void;
+  onUpdateProducts?: (products: Product[]) => void;
 }
 
 type StockFilterType = 'all' | 'low_stock' | 'out_of_stock' | 'in_stock';
@@ -41,7 +42,8 @@ type StockSortType = 'name_asc' | 'lowest_stock' | 'highest_stock' | 'price_desc
 export const InventoryManagementView = React.memo<InventoryManagementViewProps>(({
   products,
   categories = [],
-  onRefreshCatalog
+  onRefreshCatalog,
+  onUpdateProducts
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -160,13 +162,16 @@ export const InventoryManagementView = React.memo<InventoryManagementViewProps>(
       triggerHaptic('light');
       const currentStock = getProductStock(product);
       const nextStock = Math.max(0, currentStock + delta);
-      updateProductStockQuantity(
+      const updated = updateProductStockQuantity(
         product.id,
         nextStock,
         nextStock > 0,
         getProductLowStockThreshold(product),
         products
       );
+      if (updated.length > 0 && onUpdateProducts) {
+        onUpdateProducts(updated);
+      }
       setEditingQuantities((prev) => {
         const copy = { ...prev };
         delete copy[product.id];
@@ -176,7 +181,7 @@ export const InventoryManagementView = React.memo<InventoryManagementViewProps>(
         `${product.name}: ${delta > 0 ? `+${delta}` : delta} → ${nextStock} IN STOCK`
       );
     },
-    [products, showToast]
+    [products, showToast, onUpdateProducts]
   );
 
   // Handle direct typing of stock quantity
@@ -191,13 +196,16 @@ export const InventoryManagementView = React.memo<InventoryManagementViewProps>(
     const parsed = parseInt(rawVal, 10);
     if (!isNaN(parsed) && parsed >= 0) {
       triggerHaptic('medium');
-      updateProductStockQuantity(
+      const updated = updateProductStockQuantity(
         product.id,
         parsed,
         parsed > 0,
         getProductLowStockThreshold(product),
         products
       );
+      if (updated.length > 0 && onUpdateProducts) {
+        onUpdateProducts(updated);
+      }
       showToast(`✓ UPDATED "${product.name}" STOCK TO ${parsed}`);
     }
 
@@ -215,22 +223,28 @@ export const InventoryManagementView = React.memo<InventoryManagementViewProps>(
     if (currentlyOut) {
       const currentStock = getProductStock(product);
       const restoredQty = currentStock > 0 ? currentStock : 25;
-      updateProductStockQuantity(
+      const updated = updateProductStockQuantity(
         product.id,
         restoredQty,
         true,
         getProductLowStockThreshold(product),
         products
       );
+      if (updated.length > 0 && onUpdateProducts) {
+        onUpdateProducts(updated);
+      }
       showToast(`✓ "${product.name}" MARKED IN STOCK (${restoredQty} UNITS)`);
     } else {
-      updateProductStockQuantity(
+      const updated = updateProductStockQuantity(
         product.id,
         0,
         false,
         getProductLowStockThreshold(product),
         products
       );
+      if (updated.length > 0 && onUpdateProducts) {
+        onUpdateProducts(updated);
+      }
       showToast(`"${product.name}" MARKED OUT OF STOCK`);
     }
   };
@@ -257,13 +271,18 @@ export const InventoryManagementView = React.memo<InventoryManagementViewProps>(
     if (selectedIds.size === 0) return;
     triggerHaptic('heavy');
     const ids = Array.from(selectedIds);
+    let updated: Product[] = [];
 
     if (action === 'restock25') {
-      bulkUpdateInventory(ids, 'setQuantity', 25, products);
+      updated = bulkUpdateInventory(ids, 'setQuantity', 25, products);
     } else if (action === 'add10') {
-      bulkUpdateInventory(ids, 'addQuantity', 10, products);
+      updated = bulkUpdateInventory(ids, 'addQuantity', 10, products);
     } else if (action === 'markOut') {
-      bulkUpdateInventory(ids, 'markOutOfStock', 0, products);
+      updated = bulkUpdateInventory(ids, 'markOutOfStock', 0, products);
+    }
+
+    if (updated.length > 0 && onUpdateProducts) {
+      onUpdateProducts(updated);
     }
 
     showToast(`✓ APPLIED BULK UPDATE TO ${ids.length} ITEMS`);
@@ -274,23 +293,20 @@ export const InventoryManagementView = React.memo<InventoryManagementViewProps>(
     <div className="space-y-4">
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 rounded-sm bg-[#18181B] text-[#FFFFFF] px-4 py-3 flex items-center gap-2.5 border border-[#3F3F46]">
-          <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
-          <span className="text-[11px] font-mono font-bold uppercase tracking-[0.06em]">{toastMessage}</span>
+        <div className="fixed bottom-6 right-6 z-50 rounded-[12px] bg-[#FFFFFF] backdrop-blur-none text-[#1D1D1F] px-4 py-3 flex items-center gap-2.5 border border-[#E5E5EA] shadow-[0_8px_24px_rgba(0,0,0,0.12)]">
+          <CheckCircle2 className="w-4 h-4 text-[#34C759] shrink-0" />
+          <span className="text-[12px] font-semibold text-[#1D1D1F]">{toastMessage}</span>
         </div>
       )}
 
-      {/* Top Header Bar (LEKHIX Style with breathable spacing) */}
-      <div className="pb-4 border-b border-[#27272A] flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-[#FFFFFF]">
-        <div className="flex flex-wrap items-center gap-3">
-          <h2 className="text-[18px] font-bold uppercase tracking-[0.04em] text-[#FFFFFF] font-['Plus_Jakarta_Sans',sans-serif]">
-            STOCK
+      {/* Top Header Bar (Apple Solid Bento Header) */}
+      <div className="bg-[#FFFFFF] backdrop-blur-none border border-[#E5E5EA] rounded-[16px] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h2 className="text-[22px] font-bold tracking-[-0.015em] text-[#1D1D1F]">
+            Stock
           </h2>
-          <span className="px-2 py-0.5 border border-[#FFFFFF] bg-[#0A0A0A] text-[#FFFFFF] text-[11px] font-mono font-bold uppercase tracking-[0.12em]">
-            INVENTORY
-          </span>
-          <span className="text-[11px] font-mono font-medium text-[#A1A1AA] uppercase tracking-[0.14em]">
-            {kpis.totalItems} ITEMS · {kpis.totalUnitsInStore} UNITS IN STORE
+          <span className="bg-[#F2F2F7] text-[#1D1D1F] text-[12px] font-semibold px-2.5 py-0.5 rounded-[6px] border border-[#E5E5EA]">
+            {kpis.totalItems} Items · {kpis.totalUnitsInStore} Units in Store
           </span>
         </div>
 
@@ -299,109 +315,109 @@ export const InventoryManagementView = React.memo<InventoryManagementViewProps>(
           <button
             onClick={() => exportInventoryToCSV(products)}
             title="Download full inventory CSV spreadsheet"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[10.5px] font-mono font-semibold uppercase tracking-[0.1em] text-[#E4E4E7] hover:text-[#FFFFFF] bg-[#18181B] hover:bg-[#242427] border border-[#27272A] cursor-pointer rounded-none"
+            className="inline-flex items-center gap-1.5 bg-[#F2F2F7] hover:bg-[#E5E5EA] text-[#1D1D1F] font-semibold text-[13px] tracking-[-0.01em] px-3.5 py-1.5 rounded-[8px] border border-[#E5E5EA] active:scale-[0.98] transition-all cursor-pointer"
           >
-            <Download className="w-3.5 h-3.5 text-[#A1A1AA]" />
-            <span>EXPORT CSV</span>
+            <Download className="w-3.5 h-3.5 text-[#48484A]" />
+            <span>Export CSV</span>
           </button>
 
           <button
             onClick={() => printInventoryAuditSheet(products)}
             title="Print daily morning kitchen baking audit sheet"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[10.5px] font-mono font-semibold uppercase tracking-[0.1em] text-[#E4E4E7] hover:text-[#FFFFFF] bg-[#18181B] hover:bg-[#242427] border border-[#27272A] cursor-pointer rounded-none"
+            className="inline-flex items-center gap-1.5 bg-[#F2F2F7] hover:bg-[#E5E5EA] text-[#1D1D1F] font-semibold text-[13px] tracking-[-0.01em] px-3.5 py-1.5 rounded-[8px] border border-[#E5E5EA] active:scale-[0.98] transition-all cursor-pointer"
           >
-            <Printer className="w-3.5 h-3.5 text-[#A1A1AA]" />
-            <span>PRINT AUDIT</span>
+            <Printer className="w-3.5 h-3.5 text-[#48484A]" />
+            <span>Print Audit</span>
           </button>
 
           {onRefreshCatalog && (
             <button
               onClick={onRefreshCatalog}
               title="Refresh inventory from local catalog"
-              className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-mono font-bold uppercase tracking-[0.08em] text-[#0A0A0A] bg-[#FFFFFF] hover:bg-zinc-200 border border-[#FFFFFF] cursor-pointer"
+              className="inline-flex items-center gap-1.5 bg-[#007AFF] hover:bg-[#0066D6] text-white font-semibold text-[13px] tracking-[-0.01em] px-4 py-1.5 rounded-[8px] shadow-[0_1px_2px_rgba(0,122,255,0.2)] active:scale-[0.98] transition-all cursor-pointer"
             >
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span>SYNC</span>
+              <RefreshCw className="w-3.5 h-3.5 text-white" />
+              <span>Sync</span>
             </button>
           )}
         </div>
       </div>
 
-      {/* 1. 5 KPI CARDS */}
+      {/* 1. 5 KPI SUB-CARDS */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         {/* Total Tracked Items */}
-        <div className="bg-[#18181B] rounded-sm border border-[#27272A] p-4 space-y-1">
-          <div className="flex items-center justify-between text-[#71717A]">
-            <span className="text-[10px] font-mono font-bold uppercase tracking-[0.08em]">TRACKED ITEMS</span>
-            <Package className="w-3.5 h-3.5 text-[#71717A]" />
+        <div className="bg-[#FFFFFF] backdrop-blur-none rounded-[12px] border border-[#E5E5EA] hover:border-[#D1D1D6] transition-all p-4 space-y-1">
+          <div className="flex items-center justify-between text-[#1D1D1F]">
+            <span className="text-[12px] font-semibold text-[#1D1D1F]">Tracked Items</span>
+            <Package className="w-3.5 h-3.5 text-[#48484A]" />
           </div>
-          <div className="font-mono font-bold text-2xl text-[#FFFFFF] tabular-nums">
+          <div className="font-bold text-2xl text-[#1D1D1F] tabular-nums">
             {kpis.totalItems}
           </div>
         </div>
 
         {/* In Stock Items */}
-        <div className="bg-[#18181B] rounded-sm border border-[#27272A] p-4 space-y-1">
-          <div className="flex items-center justify-between text-[#71717A]">
-            <span className="text-[10px] font-mono font-bold uppercase tracking-[0.08em]">IN STOCK</span>
-            <CheckCircle2 className="w-3.5 h-3.5 text-[#10B981]" />
+        <div className="bg-[#FFFFFF] backdrop-blur-none rounded-[12px] border border-[#E5E5EA] hover:border-[#D1D1D6] transition-all p-4 space-y-1">
+          <div className="flex items-center justify-between text-[#1D1D1F]">
+            <span className="text-[12px] font-semibold text-[#1D1D1F]">In Stock</span>
+            <CheckCircle2 className="w-3.5 h-3.5 text-[#34C759]" />
           </div>
-          <div className="font-mono font-bold text-2xl text-[#10B981] tabular-nums">
+          <div className="font-bold text-2xl text-[#248A3D] tabular-nums">
             {kpis.inStockCount}
           </div>
         </div>
 
         {/* Low Stock Alert */}
-        <div className="bg-[#18181B] rounded-sm border border-[#27272A] p-4 space-y-1">
-          <div className="flex items-center justify-between text-[#71717A]">
-            <span className="text-[10px] font-mono font-bold uppercase tracking-[0.08em]">LOW STOCK (≤ 5)</span>
-            <AlertTriangle className="w-3.5 h-3.5 text-[#F59E0B]" />
+        <div className="bg-[#FFFFFF] backdrop-blur-none rounded-[12px] border border-[#E5E5EA] hover:border-[#D1D1D6] transition-all p-4 space-y-1">
+          <div className="flex items-center justify-between text-[#1D1D1F]">
+            <span className="text-[12px] font-semibold text-[#1D1D1F]">Low Stock (≤ 5)</span>
+            <AlertTriangle className="w-3.5 h-3.5 text-[#FF9500]" />
           </div>
-          <div className="font-mono font-bold text-2xl text-[#F59E0B] tabular-nums">
+          <div className="font-bold text-2xl text-[#C96F00] tabular-nums">
             {kpis.lowStockCount}
           </div>
         </div>
 
         {/* Out of Stock / Sold Out */}
-        <div className="bg-[#18181B] rounded-sm border border-[#27272A] p-4 space-y-1">
-          <div className="flex items-center justify-between text-[#71717A]">
-            <span className="text-[10px] font-mono font-bold uppercase tracking-[0.08em]">SOLD OUT (0)</span>
-            <XCircle className="w-3.5 h-3.5 text-[#EF4444]" />
+        <div className="bg-[#FFFFFF] backdrop-blur-none rounded-[12px] border border-[#E5E5EA] hover:border-[#D1D1D6] transition-all p-4 space-y-1">
+          <div className="flex items-center justify-between text-[#1D1D1F]">
+            <span className="text-[12px] font-semibold text-[#1D1D1F]">Sold Out (0)</span>
+            <XCircle className="w-3.5 h-3.5 text-[#FF3B30]" />
           </div>
-          <div className="font-mono font-bold text-2xl text-[#EF4444] tabular-nums">
+          <div className="font-bold text-2xl text-[#D70015] tabular-nums">
             {kpis.outOfStockCount}
           </div>
         </div>
 
         {/* Retail Inventory Value */}
-        <div className="bg-[#18181B] rounded-sm border border-[#27272A] p-4 space-y-1 col-span-2 lg:col-span-1">
-          <div className="flex items-center justify-between text-[#71717A]">
-            <span className="text-[10px] font-mono font-bold uppercase tracking-[0.08em]">RETAIL VALUE</span>
-            <TrendingUp className="w-3.5 h-3.5 text-[#FF5500]" />
+        <div className="bg-[#FFFFFF] backdrop-blur-none rounded-[12px] border border-[#E5E5EA] hover:border-[#D1D1D6] transition-all p-4 space-y-1 col-span-2 lg:col-span-1">
+          <div className="flex items-center justify-between text-[#1D1D1F]">
+            <span className="text-[12px] font-semibold text-[#1D1D1F]">Retail Value</span>
+            <TrendingUp className="w-3.5 h-3.5 text-[#007AFF]" />
           </div>
-          <div className="font-mono font-bold text-2xl text-[#FFFFFF] tabular-nums">
+          <div className="font-bold text-2xl text-[#1D1D1F] tabular-nums">
             ₹{kpis.totalRetailValue.toLocaleString('en-IN')}
           </div>
         </div>
       </div>
 
       {/* 2. SMART SEARCH & FILTER TOOLBAR */}
-      <div className="bg-[#18181B] rounded-sm border border-[#27272A] p-4 space-y-3">
+      <div className="bg-[#FFFFFF] backdrop-blur-none rounded-[16px] border border-[#E5E5EA] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-4 space-y-3">
         <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
           {/* Live Search */}
           <div className="relative flex-1">
-            <Search className="w-3.5 h-3.5 text-[#71717A] absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-3.5 h-3.5 text-[#48484A] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Filter items by name, category, or SKU..."
-              className="w-full pl-8 pr-8 py-2 rounded-sm bg-[#0A0A0A] border border-[#27272A] text-xs font-mono text-[#FFFFFF] placeholder:text-[#71717A] focus:outline-none focus:border-[#FFFFFF]"
+              className="w-full pl-8 pr-8 py-1.5 rounded-[8px] bg-[#FFFFFF] border border-[#D1D1D6] focus:border-[#007AFF] focus:ring-2 focus:ring-[#007AFF]/20 text-[13px] font-medium text-[#1D1D1F] placeholder-[#8E8E93] focus:outline-none transition-all"
             />
             {searchQuery && (
               <button
                 onClick={() => setSearchQuery('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#71717A] hover:text-[#FFFFFF]"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#48484A] hover:text-[#1D1D1F] font-semibold text-[13px] tracking-[-0.01em]"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -414,7 +430,7 @@ export const InventoryManagementView = React.memo<InventoryManagementViewProps>(
               <select
                 value={selectedCategory}
                 onChange={(e) => setSelectedCategory(e.target.value)}
-                className="appearance-none pl-3 pr-8 py-2 rounded-sm bg-[#0A0A0A] border border-[#27272A] text-[11px] font-mono font-bold uppercase tracking-[0.06em] text-[#FFFFFF] cursor-pointer focus:outline-none focus:border-[#FFFFFF]"
+                className="appearance-none pl-3 pr-8 py-2 rounded-[8px] bg-[#FFFFFF] border border-[#D1D1D6] text-[13px] font-medium text-[#1D1D1F] cursor-pointer focus:outline-none focus:border-[#007AFF]"
               >
                 <option value="all">All Categories</option>
                 {availableCategories
@@ -425,14 +441,14 @@ export const InventoryManagementView = React.memo<InventoryManagementViewProps>(
                     </option>
                   ))}
               </select>
-              <ChevronDown className="w-3.5 h-3.5 text-[#71717A] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <ChevronDown className="w-3.5 h-3.5 text-[#48484A] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
 
             <div className="relative shrink-0">
               <select
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as StockSortType)}
-                className="appearance-none pl-3 pr-8 py-2 rounded-sm bg-[#0A0A0A] border border-[#27272A] text-[11px] font-mono font-bold uppercase tracking-[0.06em] text-[#FFFFFF] cursor-pointer focus:outline-none focus:border-[#FFFFFF]"
+                className="appearance-none pl-3 pr-8 py-2 rounded-[8px] bg-[#FFFFFF] border border-[#D1D1D6] text-[13px] font-medium text-[#1D1D1F] cursor-pointer focus:outline-none focus:border-[#007AFF]"
               >
                 <option value="lowest_stock">Lowest Stock First</option>
                 <option value="highest_stock">Highest Stock First</option>
@@ -440,95 +456,97 @@ export const InventoryManagementView = React.memo<InventoryManagementViewProps>(
                 <option value="price_desc">Price: High to Low</option>
                 <option value="price_asc">Price: Low to High</option>
               </select>
-              <ArrowUpDown className="w-3.5 h-3.5 text-[#71717A] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <ArrowUpDown className="w-3.5 h-3.5 text-[#48484A] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
           </div>
         </div>
 
         {/* Quick Filter Tabs */}
-        <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-[#27272A]">
-          <button
-            onClick={() => setFilterType('all')}
-            className={`px-3 py-1.5 rounded-sm text-[11px] font-mono uppercase tracking-[0.06em] border cursor-pointer tabular-nums ${
-              filterType === 'all'
-                ? 'bg-[#FFFFFF] text-[#0A0A0A] border-[#FFFFFF] font-bold'
-                : 'bg-[#0A0A0A] text-[#A1A1AA] border-[#27272A] hover:text-[#FFFFFF] hover:bg-[#242427]'
-            }`}
-          >
-            All Items ({products.length})
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#E5E5EA]">
+          <div className="bg-[#E5E5EA]/70 p-1 rounded-[10px] flex flex-wrap gap-1">
+            <button
+              onClick={() => setFilterType('all')}
+              className={
+                filterType === 'all'
+                  ? 'apple-seg-pill bg-[#FFFFFF] text-[#1D1D1F] font-bold text-[13px] tracking-[-0.01em] px-3.5 py-1 rounded-[7px] shadow-[0_1px_2px_rgba(0,0,0,0.08)] cursor-pointer tabular-nums'
+                  : 'text-[#48484A] font-semibold text-[13px] tracking-[-0.01em] px-3.5 py-1 rounded-[7px] hover:text-[#1D1D1F] cursor-pointer tabular-nums'
+              }
+            >
+              All Items ({products.length})
+            </button>
 
-          <button
-            onClick={() => setFilterType('in_stock')}
-            className={`px-3 py-1.5 rounded-sm text-[11px] font-mono uppercase tracking-[0.06em] border cursor-pointer flex items-center gap-1.5 tabular-nums ${
-              filterType === 'in_stock'
-                ? 'bg-[#FFFFFF] text-[#0A0A0A] border-[#FFFFFF] font-bold'
-                : 'bg-[#0A0A0A] text-[#A1A1AA] border-[#27272A] hover:text-[#FFFFFF] hover:bg-[#242427]'
-            }`}
-          >
-            <span>In Stock ({kpis.inStockCount})</span>
-          </button>
+            <button
+              onClick={() => setFilterType('in_stock')}
+              className={
+                filterType === 'in_stock'
+                  ? 'apple-seg-pill bg-[#FFFFFF] text-[#1D1D1F] font-bold text-[13px] tracking-[-0.01em] px-3.5 py-1 rounded-[7px] shadow-[0_1px_2px_rgba(0,0,0,0.08)] cursor-pointer flex items-center gap-1.5 tabular-nums'
+                  : 'text-[#48484A] font-semibold text-[13px] tracking-[-0.01em] px-3.5 py-1 rounded-[7px] hover:text-[#1D1D1F] cursor-pointer flex items-center gap-1.5 tabular-nums'
+              }
+            >
+              <span>In Stock ({kpis.inStockCount})</span>
+            </button>
 
-          <button
-            onClick={() => setFilterType('low_stock')}
-            className={`px-3 py-1.5 rounded-sm text-[11px] font-mono uppercase tracking-[0.06em] border cursor-pointer flex items-center gap-1.5 tabular-nums ${
-              filterType === 'low_stock'
-                ? 'bg-[#FFFFFF] text-[#0A0A0A] border-[#FFFFFF] font-bold'
-                : 'bg-[#0A0A0A] text-[#A1A1AA] border-[#27272A] hover:text-[#FFFFFF] hover:bg-[#242427]'
-            }`}
-          >
-            <span>Low Stock ({kpis.lowStockCount})</span>
-          </button>
+            <button
+              onClick={() => setFilterType('low_stock')}
+              className={
+                filterType === 'low_stock'
+                  ? 'apple-seg-pill bg-[#FFFFFF] text-[#1D1D1F] font-bold text-[13px] tracking-[-0.01em] px-3.5 py-1 rounded-[7px] shadow-[0_1px_2px_rgba(0,0,0,0.08)] cursor-pointer flex items-center gap-1.5 tabular-nums'
+                  : 'text-[#48484A] font-semibold text-[13px] tracking-[-0.01em] px-3.5 py-1 rounded-[7px] hover:text-[#1D1D1F] cursor-pointer flex items-center gap-1.5 tabular-nums'
+              }
+            >
+              <span>Low Stock ({kpis.lowStockCount})</span>
+            </button>
 
-          <button
-            onClick={() => setFilterType('out_of_stock')}
-            className={`px-3 py-1.5 rounded-sm text-[11px] font-mono uppercase tracking-[0.06em] border cursor-pointer flex items-center gap-1.5 tabular-nums ${
-              filterType === 'out_of_stock'
-                ? 'bg-[#FFFFFF] text-[#0A0A0A] border-[#FFFFFF] font-bold'
-                : 'bg-[#0A0A0A] text-[#A1A1AA] border-[#27272A] hover:text-[#FFFFFF] hover:bg-[#242427]'
-            }`}
-          >
-            <span>Sold Out ({kpis.outOfStockCount})</span>
-          </button>
+            <button
+              onClick={() => setFilterType('out_of_stock')}
+              className={
+                filterType === 'out_of_stock'
+                  ? 'apple-seg-pill bg-[#FFFFFF] text-[#1D1D1F] font-bold text-[13px] tracking-[-0.01em] px-3.5 py-1 rounded-[7px] shadow-[0_1px_2px_rgba(0,0,0,0.08)] cursor-pointer flex items-center gap-1.5 tabular-nums'
+                  : 'text-[#48484A] font-semibold text-[13px] tracking-[-0.01em] px-3.5 py-1 rounded-[7px] hover:text-[#1D1D1F] cursor-pointer flex items-center gap-1.5 tabular-nums'
+              }
+            >
+              <span>Sold Out ({kpis.outOfStockCount})</span>
+            </button>
+          </div>
 
-          <div className="ml-auto text-[11px] text-[#71717A] font-mono uppercase tracking-[0.06em] tabular-nums">
-            Showing <strong className="text-[#FFFFFF]">{filteredProducts.length}</strong> items
+          <div className="text-[12px] font-semibold text-[#1D1D1F] tabular-nums">
+            Showing <strong>{filteredProducts.length}</strong> items
           </div>
         </div>
       </div>
 
       {/* Floating Bulk Action Bar when items selected */}
       {selectedIds.size > 0 && (
-        <div className="bg-[#18181B] text-[#FFFFFF] p-3.5 rounded-sm border border-[#FF5500] flex flex-wrap items-center justify-between gap-3">
+        <div className="bg-[#FFFFFF] backdrop-blur-none text-[#1D1D1F] p-3.5 rounded-[12px] border-2 border-[#007AFF] flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <span className="px-2 py-0.5 rounded-sm bg-[#FF5500] text-[#FFFFFF] font-mono text-xs font-bold tabular-nums">
+            <span className="px-2 py-0.5 rounded-[6px] bg-[#007AFF] text-white text-[12px] font-semibold tabular-nums">
               {selectedIds.size}
             </span>
-            <span className="text-[11px] font-bold uppercase tracking-[0.06em] font-mono">Items Selected</span>
+            <span className="text-[12px] font-semibold text-[#1D1D1F]">Items Selected</span>
           </div>
 
           <div className="flex items-center gap-2">
             <button
               onClick={() => handleBulkAction('add10')}
-              className="px-3 py-1.5 rounded-sm bg-[#0A0A0A] hover:bg-[#242427] border border-[#27272A] text-[11px] font-bold uppercase tracking-[0.06em] cursor-pointer font-mono text-[#FFFFFF]"
+              className="px-3 py-1.5 rounded-[8px] bg-[#F2F2F7] hover:bg-[#E5E5EA] border border-[#E5E5EA] text-[13px] font-semibold tracking-[-0.01em] cursor-pointer text-[#1D1D1F]"
             >
               +10 Units
             </button>
             <button
               onClick={() => handleBulkAction('restock25')}
-              className="px-3 py-1.5 rounded-sm bg-[#FF5500] text-[#FFFFFF] hover:bg-[#E04B00] border border-[#FF5500] text-[11px] font-bold uppercase tracking-[0.06em] cursor-pointer font-mono"
+              className="px-3 py-1.5 rounded-[8px] bg-[#007AFF] text-white hover:bg-[#0066D6] text-[13px] font-semibold tracking-[-0.01em] cursor-pointer"
             >
               Set 25 In Stock
             </button>
             <button
               onClick={() => handleBulkAction('markOut')}
-              className="px-3 py-1.5 rounded-sm bg-[#0A0A0A] hover:bg-[#242427] border border-[#EF4444]/40 text-[#EF4444] text-[11px] font-bold uppercase tracking-[0.06em] cursor-pointer font-mono"
+              className="px-3 py-1.5 rounded-[8px] bg-[#F2F2F7] hover:bg-[#FF3B30]/10 border border-[#FF3B30]/30 text-[#FF3B30] text-[13px] font-semibold tracking-[-0.01em] cursor-pointer"
             >
               Mark Sold Out
             </button>
             <button
               onClick={() => setSelectedIds(new Set())}
-              className="p-1.5 text-[#71717A] hover:text-[#FFFFFF] cursor-pointer"
+              className="p-1.5 text-[#48484A] hover:text-[#1D1D1F] font-semibold text-[13px] tracking-[-0.01em] cursor-pointer"
               title="Clear selection"
             >
               <X className="w-4 h-4" />
@@ -538,14 +556,14 @@ export const InventoryManagementView = React.memo<InventoryManagementViewProps>(
       )}
 
       {/* 3. STOCK CONTROL TABLE / LIST */}
-      <div className="bg-[#18181B] rounded-sm border border-[#27272A] overflow-hidden">
+      <div className="bg-[#FFFFFF] backdrop-blur-none rounded-[16px] border border-[#E5E5EA] shadow-[0_1px_2px_rgba(0,0,0,0.04)] overflow-hidden">
         {filteredProducts.length === 0 ? (
           <div className="text-center py-16 px-4 space-y-3">
-            <div className="w-12 h-12 rounded-sm bg-[#0A0A0A] border border-[#27272A] flex items-center justify-center mx-auto text-[#71717A]">
+            <div className="w-12 h-12 rounded-[10px] bg-[#F2F2F7] border border-[#E5E5EA] flex items-center justify-center mx-auto text-[#48484A]">
               <Boxes className="w-6 h-6" />
             </div>
-            <h3 className="font-bold text-sm uppercase tracking-[0.06em] text-[#FFFFFF] font-mono">
-              No inventory items found
+            <h3 className="font-bold text-[16px] text-[#1D1D1F] tracking-[-0.015em]">
+              No Inventory Items Found
             </h3>
             {searchQuery && (
               <button
@@ -554,7 +572,7 @@ export const InventoryManagementView = React.memo<InventoryManagementViewProps>(
                   setFilterType('all');
                   setSelectedCategory('all');
                 }}
-                className="px-4 py-2 rounded-sm bg-[#0A0A0A] hover:bg-[#242427] border border-[#27272A] text-[11px] font-mono font-bold uppercase tracking-[0.06em] text-[#FFFFFF] cursor-pointer"
+                className="bg-[#F2F2F7] hover:bg-[#E5E5EA] text-[#1D1D1F] font-semibold text-[13px] tracking-[-0.01em] px-3.5 py-1.5 rounded-[8px] border border-[#E5E5EA] active:scale-[0.98] transition-all cursor-pointer"
               >
                 Reset All Filters
               </button>
@@ -564,13 +582,13 @@ export const InventoryManagementView = React.memo<InventoryManagementViewProps>(
           <div className="overflow-x-auto">
             <table className="w-full min-w-[700px] text-left border-collapse text-xs sm:text-sm">
               <thead>
-                <tr className="bg-[#0A0A0A] border-b border-[#27272A] text-[10px] font-mono font-bold text-[#71717A] uppercase tracking-[0.12em]">
+                <tr className="bg-[#F2F2F7] border-b border-[#E5E5EA] text-[12px] font-semibold text-[#1D1D1F]">
                   <th className="py-3 pl-4 pr-2 w-10">
                     <input
                       type="checkbox"
                       checked={selectedIds.size > 0 && selectedIds.size === filteredProducts.length}
                       onChange={handleSelectAll}
-                      className="rounded-sm border-[#27272A] bg-[#0A0A0A] accent-[#FF5500] cursor-pointer w-4 h-4"
+                      className="rounded border-[#D1D1D6] bg-[#FFFFFF] accent-[#007AFF] cursor-pointer w-4 h-4"
                     />
                   </th>
                   <th className="py-3 px-3">Item Details</th>
@@ -580,7 +598,7 @@ export const InventoryManagementView = React.memo<InventoryManagementViewProps>(
                   <th className="py-3 pr-4 pl-3 text-right">Instant Toggle</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#27272A]">
+              <tbody className="divide-y divide-[#E5E5EA]">
                 {filteredProducts.map((product) => {
                   const stock = getProductStock(product);
                   const isOut = isItemOutOfStock(product);
@@ -591,8 +609,8 @@ export const InventoryManagementView = React.memo<InventoryManagementViewProps>(
                   return (
                     <tr
                       key={product.id}
-                      className={`hover:bg-[#242427] ${
-                        isSelected ? 'bg-[#242427]' : ''
+                      className={`hover:bg-[#F2F2F7] transition-colors ${
+                        isSelected ? 'bg-[#F2F7FF]' : 'bg-[#FFFFFF]'
                       }`}
                     >
                       {/* Checkbox */}
@@ -601,14 +619,14 @@ export const InventoryManagementView = React.memo<InventoryManagementViewProps>(
                           type="checkbox"
                           checked={isSelected}
                           onChange={() => handleToggleSelect(product.id)}
-                          className="rounded-sm border-[#27272A] bg-[#0A0A0A] accent-[#FF5500] cursor-pointer w-4 h-4"
+                          className="rounded border-[#D1D1D6] bg-[#FFFFFF] accent-[#007AFF] cursor-pointer w-4 h-4"
                         />
                       </td>
 
                       {/* Item Details (Thumbnail, Name, Category) */}
                       <td className="py-3 px-3">
                         <div className="flex items-center gap-3">
-                          <div className="w-11 h-11 rounded-sm overflow-hidden bg-[#0A0A0A] shrink-0 border border-[#27272A] aspect-square">
+                          <div className="w-11 h-11 rounded-[8px] overflow-hidden bg-[#F2F2F7] shrink-0 border border-[#E5E5EA] aspect-square">
                             {product.imageUrl ? (
                               <img
                                 src={product.imageUrl}
@@ -618,19 +636,19 @@ export const InventoryManagementView = React.memo<InventoryManagementViewProps>(
                                 decoding="async"
                               />
                             ) : (
-                              <div className="w-full h-full flex items-center justify-center text-[#71717A]">
+                              <div className="w-full h-full flex items-center justify-center text-[#48484A]">
                                 <Package className="w-4 h-4" />
                               </div>
                             )}
                           </div>
                           <div className="min-w-0">
-                            <h4 className="font-bold text-xs sm:text-sm text-[#FFFFFF] truncate max-w-[200px] sm:max-w-xs">
+                            <h4 className="font-bold text-[16px] text-[#1D1D1F] tracking-[-0.015em] truncate max-w-[200px] sm:max-w-xs">
                               {product.name}
                             </h4>
-                            <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.06em] text-[#A1A1AA] font-mono">
-                              <span className="font-bold text-[#A1A1AA]">{product.category || 'Bakery'}</span>
+                            <div className="flex items-center gap-2 text-[12px] font-semibold text-[#1D1D1F]">
+                              <span className="font-semibold text-[#48484A]">{product.category || 'Bakery'}</span>
                               <span>·</span>
-                              <span className="text-[#71717A]">
+                              <span className="text-[#48484A]">
                                 SKU: {product.id.slice(-6)}
                               </span>
                             </div>
@@ -639,7 +657,7 @@ export const InventoryManagementView = React.memo<InventoryManagementViewProps>(
                       </td>
 
                       {/* Retail Price */}
-                      <td className="py-3 px-3 font-mono font-bold text-[#FFFFFF] text-xs sm:text-sm tabular-nums">
+                      <td className="py-3 px-3 font-bold text-[#1D1D1F] text-[14px] tabular-nums">
                         ₹{product.price}
                       </td>
 
@@ -647,20 +665,20 @@ export const InventoryManagementView = React.memo<InventoryManagementViewProps>(
                       <td className="py-3 px-3 text-center">
                         <div>
                           {isOut ? (
-                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-sm text-[10px] font-mono font-bold uppercase tracking-[0.06em] bg-[#0A0A0A] text-[#EF4444] border border-[#EF4444]/40 line-through tabular-nums">
+                            <span className="inline-flex items-center gap-1.5 bg-[#FF3B30]/10 text-[#D70015] border border-[#FF3B30]/25 text-[12px] font-semibold px-2 py-0.5 rounded-[6px] tabular-nums">
                               Sold Out (0)
                             </span>
                           ) : isLow ? (
-                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-sm text-[10px] font-mono font-bold uppercase tracking-[0.06em] bg-[#0A0A0A] text-[#F59E0B] border border-[#F59E0B]/40 tabular-nums">
+                            <span className="inline-flex items-center gap-1.5 bg-[#FF9500]/10 text-[#C96F00] border border-[#FF9500]/25 text-[12px] font-semibold px-2 py-0.5 rounded-[6px] tabular-nums">
                               Low Stock ({stock})
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-sm text-[10px] font-mono font-bold uppercase tracking-[0.06em] bg-[#0A0A0A] text-[#10B981] border border-[#10B981]/40 tabular-nums">
+                            <span className="inline-flex items-center gap-1.5 bg-[#34C759]/10 text-[#248A3D] border border-[#34C759]/25 text-[12px] font-semibold px-2 py-0.5 rounded-[6px] tabular-nums">
                               In Stock ({stock})
                             </span>
                           )}
 
-                          <div className="mt-1.5 flex items-center justify-center gap-1 text-[10px] text-[#71717A] font-mono">
+                          <div className="mt-1.5 flex items-center justify-center gap-1 text-[12px] font-semibold text-[#48484A]">
                             <span>Alert if ≤</span>
                             <input
                               type="number"
@@ -671,7 +689,7 @@ export const InventoryManagementView = React.memo<InventoryManagementViewProps>(
                                 const val = parseInt(e.target.value, 10);
                                 if (!isNaN(val) && val >= 0) {
                                   updateProductStockQuantity(product.id, stock, undefined, val, products);
-                                  showToast(`✓ ALERT THRESHOLD SET TO ≤ ${val} FOR "${product.name}"`);
+                                  showToast(`✓ Alert threshold set to ≤ ${val} for "${product.name}"`);
                                 }
                               }}
                               onKeyDown={(e) => {
@@ -680,20 +698,20 @@ export const InventoryManagementView = React.memo<InventoryManagementViewProps>(
                                 }
                               }}
                               title="Set low stock alert threshold for this item (default 5)"
-                              className="w-9 text-center font-mono font-bold text-[10px] rounded-sm bg-[#0A0A0A] border border-[#27272A] px-1 py-0.5 text-[#FFFFFF] focus:outline-none focus:border-[#FFFFFF] tabular-nums"
+                              className="w-10 text-center font-semibold text-[12px] rounded-[6px] bg-[#FFFFFF] border border-[#D1D1D6] px-1 py-0.5 text-[#1D1D1F] focus:outline-none focus:border-[#007AFF] tabular-nums"
                             />
                           </div>
                         </div>
                       </td>
 
-                      {/* Quick Adjust Stepper: [-5] [-1] [Direct Input] [+1] [+5] */}
+                      {/* Quick Adjust Stepper: Apple Segmented Stepper Pill */}
                       <td className="py-3 px-3 text-center">
-                        <div className="inline-flex items-center gap-1 bg-[#0A0A0A] p-1 rounded-sm border border-[#27272A]">
+                        <div className="inline-flex items-center bg-[#F2F2F7] border border-[#E5E5EA] rounded-[8px] overflow-hidden">
                           <button
                             onClick={() => handleAdjustQuantity(product, -5)}
                             disabled={stock <= 0}
                             title="Deduct 5 items"
-                            className="px-2 py-1 rounded-sm text-[11px] font-mono font-bold text-[#A1A1AA] hover:text-[#FFFFFF] hover:bg-[#18181B] disabled:opacity-30 cursor-pointer"
+                            className="px-2 py-1 text-[13px] font-semibold tracking-[-0.01em] text-[#48484A] hover:text-[#1D1D1F] hover:bg-[#E5E5EA] disabled:opacity-30 cursor-pointer border-r border-[#E5E5EA] transition-colors"
                           >
                             -5
                           </button>
@@ -702,7 +720,7 @@ export const InventoryManagementView = React.memo<InventoryManagementViewProps>(
                             onClick={() => handleAdjustQuantity(product, -1)}
                             disabled={stock <= 0}
                             title="Deduct 1 item"
-                            className="p-1 rounded-sm text-[#A1A1AA] hover:text-[#FFFFFF] hover:bg-[#18181B] disabled:opacity-30 cursor-pointer"
+                            className="p-1.5 text-[#48484A] hover:text-[#1D1D1F] hover:bg-[#E5E5EA] font-semibold text-[13px] tracking-[-0.01em] disabled:opacity-30 cursor-pointer border-r border-[#E5E5EA] transition-colors"
                           >
                             <Minus className="w-3.5 h-3.5" />
                           </button>
@@ -716,14 +734,14 @@ export const InventoryManagementView = React.memo<InventoryManagementViewProps>(
                             onKeyDown={(e) => {
                               if (e.key === 'Enter') handleQuantityInputBlur(product);
                             }}
-                            className="w-14 text-center font-mono font-bold text-xs rounded-sm bg-[#18181B] border border-[#27272A] py-1 px-1 focus:outline-none focus:border-[#FFFFFF] text-[#FFFFFF] tabular-nums"
+                            className="apple-stepper-input w-14 text-center font-medium text-[13px] bg-[#FFFFFF] border-0 py-1 px-1 focus:outline-none text-[#1D1D1F] tabular-nums"
                             title="Type exact stock number and press Enter or click outside"
                           />
 
                           <button
                             onClick={() => handleAdjustQuantity(product, 1)}
                             title="Add 1 item"
-                            className="p-1 rounded-sm text-[#A1A1AA] hover:text-[#FFFFFF] hover:bg-[#18181B] cursor-pointer"
+                            className="p-1.5 text-[#48484A] hover:text-[#1D1D1F] hover:bg-[#E5E5EA] font-semibold text-[13px] tracking-[-0.01em] cursor-pointer border-l border-[#E5E5EA] transition-colors"
                           >
                             <Plus className="w-3.5 h-3.5" />
                           </button>
@@ -731,7 +749,7 @@ export const InventoryManagementView = React.memo<InventoryManagementViewProps>(
                           <button
                             onClick={() => handleAdjustQuantity(product, 5)}
                             title="Add 5 items"
-                            className="px-2 py-1 rounded-sm text-[11px] font-mono font-bold text-[#A1A1AA] hover:text-[#FFFFFF] hover:bg-[#18181B] cursor-pointer"
+                            className="px-2 py-1 text-[13px] font-semibold tracking-[-0.01em] text-[#48484A] hover:text-[#1D1D1F] hover:bg-[#E5E5EA] cursor-pointer border-l border-[#E5E5EA] transition-colors"
                           >
                             +5
                           </button>
@@ -742,10 +760,10 @@ export const InventoryManagementView = React.memo<InventoryManagementViewProps>(
                       <td className="py-3 pr-4 pl-3 text-right">
                         <button
                           onClick={() => handleToggleAvailability(product)}
-                          className={`px-3 py-1.5 rounded-sm text-[11px] font-mono font-bold uppercase tracking-[0.06em] border cursor-pointer ${
+                          className={`font-semibold text-[13px] tracking-[-0.01em] px-3.5 py-1.5 rounded-[8px] active:scale-[0.98] transition-all cursor-pointer ${
                             isOut
-                              ? 'bg-[#FF5500] text-[#FFFFFF] border-[#FF5500] hover:bg-[#E04B00]'
-                              : 'bg-[#0A0A0A] text-[#A1A1AA] hover:text-[#FFFFFF] hover:bg-[#242427] border-[#27272A]'
+                              ? 'bg-[#007AFF] hover:bg-[#0066D6] text-white shadow-[0_1px_2px_rgba(0,122,255,0.2)]'
+                              : 'bg-[#F2F2F7] hover:bg-[#E5E5EA] text-[#1D1D1F] border border-[#E5E5EA]'
                           }`}
                         >
                           {isOut ? 'Restock (+25)' : 'Mark Sold Out'}

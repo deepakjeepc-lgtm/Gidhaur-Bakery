@@ -81,6 +81,15 @@ export function classifyOrder(order: any): OrderCategoryType {
   return 'non_food_only';
 }
 
+export function escapeHtml(input: any): string {
+  return String(input ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export function buildOrderStatusEmailHtml(params: {
   order: any;
   status: string;
@@ -89,10 +98,10 @@ export function buildOrderStatusEmailHtml(params: {
 }): string {
   const { order, status, settings = {} } = params;
 
-  const restaurantName = settings.restaurantName || 'Gidhaur Bakery';
-  const fssaiLic = settings.fssaiLicenseNumber || '20426191000010';
-  const customerName = order.customerName || 'Valued Guest';
-  const orderId = order.orderId || order.id || 'ORDER';
+  const restaurantName = escapeHtml(settings.restaurantName || 'Gidhaur Bakery');
+  const fssaiLic = escapeHtml(settings.fssaiLicenseNumber || '20426191000010');
+  const customerName = escapeHtml(order.customerName || 'Valued Guest');
+  const orderId = escapeHtml(order.orderId || order.id || 'ORDER');
   const orderType = classifyOrder(order);
 
   // Universal, Professional Messaging for All Products (Food & Non-Food alike)
@@ -211,10 +220,10 @@ export function buildOrderStatusEmailHtml(params: {
 
   const itemsHtml = itemsToRender
     .map(({ item, idx }) => {
-      const itemName = item.product?.name || item.name || 'Item';
-      const variant = item.selectedVariant?.name ? `(${item.selectedVariant.name})` : '';
-      const qty = item.quantity || 1;
-      const price = item.selectedVariant?.price ?? item.product?.price ?? item.price ?? 0;
+      const itemName = escapeHtml(item.product?.name || item.name || 'Item');
+      const variant = item.selectedVariant?.name ? `(${escapeHtml(item.selectedVariant.name)})` : '';
+      const qty = Number(item.quantity) || 1;
+      const price = Number(item.selectedVariant?.price ?? item.product?.price ?? item.price ?? 0);
       const itemTotal = price * qty;
       const inThisParcel = isItemDispatched(item, idx);
 
@@ -412,9 +421,9 @@ export function buildOrderStatusEmailHtml(params: {
                       📍 DELIVERY ADDRESS
                     </span>
                     <span style="font-size: 13px; color: #1e293b; font-weight: 600; line-height: 1.4;">
-                      ${order.address || 'Address provided at checkout'}
+                      ${escapeHtml(order.address || 'Address provided at checkout')}
                     </span>
-                    ${order.notes ? `<div style="margin-top: 6px; font-size: 12px; color: #475569; font-style: italic;">Note: "${order.notes}"</div>` : ''}
+                    ${order.notes ? `<div style="margin-top: 6px; font-size: 12px; color: #475569; font-style: italic;">Note: "${escapeHtml(order.notes)}"</div>` : ''}
                   </td>
                 </tr>
               </table>
@@ -533,7 +542,10 @@ export async function sendOrderNotificationEmail(params: {
 
   // Resolve sender credentials (admin settings take priority, fallback to environment)
   const user = settings.senderEmail || process.env.SMTP_USER || '';
-  const pass = settings.senderEmailPassword || process.env.SMTP_PASS || '';
+  const rawPass = settings.senderEmailPassword && settings.senderEmailPassword !== '••••••••'
+    ? settings.senderEmailPassword
+    : '';
+  const pass = rawPass || process.env.SMTP_PASS || '';
   const fromName = settings.senderName || restaurantName;
 
   if (!user || !pass) {

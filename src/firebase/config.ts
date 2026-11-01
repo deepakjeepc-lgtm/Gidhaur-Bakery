@@ -13,6 +13,9 @@ import {
   browserLocalPersistence,
   browserSessionPersistence,
   inMemoryPersistence,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  signOut as fbSignOut,
 } from 'firebase/auth';
 import { getStorage } from 'firebase/storage';
 
@@ -74,5 +77,111 @@ export const auth = (() => {
 })();
 
 export const storage = getStorage(app);
+
+// Isolated secondary Firebase App & Auth instance strictly for provisioning manual Staff/Admin IDs
+// so the currently logged-in Admin session on primary `auth` is never signed out.
+const PROVISIONER_APP_NAME = 'SwadeepStaffProvisionerApp';
+
+function getProvisionerAuth() {
+  const existing = getApps().find((a) => a.name === PROVISIONER_APP_NAME);
+  const provApp = existing || initializeApp(firebaseConfig, PROVISIONER_APP_NAME);
+  try {
+    return initializeAuth(provApp, {
+      persistence: inMemoryPersistence,
+    });
+  } catch {
+    return getAuth(provApp);
+  }
+}
+
+/**
+ * Normalizes any manual ID, username, phone, or email into a valid Firebase Auth email.
+ */
+export function normalizeToFirebaseEmail(rawIdOrEmail: string): string {
+  const clean = String(rawIdOrEmail || '').trim().toLowerCase();
+  if (!clean) return '';
+  if (clean.includes('@')) return clean;
+  const safeLocal = clean.replace(/[^a-z0-9._-]/g, '') || 'staff';
+  return `${safeLocal}@staff.swadeep.app`;
+}
+
+/**
+ * Ensures passwords/PINs shorter than 6 chars (e.g. 4-digit PINs) satisfy Firebase Auth's 6-char minimum.
+ */
+export function normalizeToFirebasePassword(rawPassword: string): string {
+  const clean = String(rawPassword || '').trim();
+  if (clean.length >= 6) return clean;
+  return `swd#${clean}#pin`;
+}
+
+/**
+ * Feeds a manually added Admin or Staff ID & password directly into Firebase Authentication
+ * without affecting the primary logged-in Admin user.
+ */
+export async function provisionFirebaseAccount(
+  rawIdOrEmail: string,
+  rawPassword: string
+): Promise<{ uid?: string; authEmail: string }> {
+  const authEmail = normalizeToFirebaseEmail(rawIdOrEmail);
+  const fbPassword = normalizeToFirebasePassword(rawPassword);
+  if (!authEmail || !rawPassword) {
+    return { authEmail };
+  }
+
+  const provAuth = getProvisionerAuth();
+  try {
+    const cred = await createUserWithEmailAndPassword(provAuth, authEmail, fbPassword);
+    const uid = cred.user?.uid;
+    await fbSignOut(provAuth).catch(() => {});
+    return { uid, authEmail };
+  } catch (err: any) {
+    const code = String(err?.code || '');
+    if (code === 'auth/email-already-in-use') {
+      try {
+        const existingCred = await signInWithEmailAndPassword(provAuth, authEmail, fbPassword);
+        const uid = existingCred.user?.uid;
+        await fbSignOut(provAuth).catch(() => {});
+        return { uid, authEmail };
+      } catch {
+        await fbSignOut(provAuth).catch(() => {});
+        return { authEmail };
+      }
+    }
+    await fbSignOut(provAuth).catch(() => {});
+    return { authEmail };
+  }
+}
+
+/**
+ * Verifies a Staff or Admin login ID & password against Firebase Authentication
+ * using the isolated secondary Auth instance so that Staff logins ('kitchen', 'preparing', 'delivery')
+ * never set `auth.currentUser` on the primary Master Admin Auth instance.
+ */
+export async function verifyFirebaseAccountCredentials(
+  rawIdOrEmail: string,
+  rawPassword: string
+): Promise<boolean> {
+  const authEmail = normalizeToFirebaseEmail(rawIdOrEmail);
+  const normalizedPw = normalizeToFirebasePassword(rawPassword);
+  if (!authEmail || !rawPassword) return false;
+
+  const provAuth = getProvisionerAuth();
+  try {
+    await signInWithEmailAndPassword(provAuth, authEmail, normalizedPw);
+    await fbSignOut(provAuth).catch(() => {});
+    return true;
+  } catch {
+    if (normalizedPw !== rawPassword) {
+      try {
+        await signInWithEmailAndPassword(provAuth, authEmail, rawPassword);
+        await fbSignOut(provAuth).catch(() => {});
+        return true;
+      } catch {}
+    }
+    await fbSignOut(provAuth).catch(() => {});
+    return false;
+  }
+}
+
 
 

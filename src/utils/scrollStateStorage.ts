@@ -83,19 +83,31 @@ export function saveActiveView(view: 'home' | 'track' | 'admin') {
 
 export function getSavedActiveView(): 'home' | 'track' | 'admin' {
   if (typeof window === 'undefined') return 'home';
-  // Also check URL hash / path first
-  if (window.location.pathname === '/admin' || window.location.hash === '#admin') {
-    return 'admin';
-  }
   if (window.location.pathname === '/track' || window.location.hash === '#track') {
     return 'track';
   }
   try {
+    // On fresh app start, always open directly on the Storefront Home screen
+    // instead of pushing any customer or admin account into the Admin Panel.
+    const isBootInitialized = sessionStorage.getItem('swadeep_boot_initialized') === '1';
+    if (!isBootInitialized) {
+      sessionStorage.setItem('swadeep_boot_initialized', '1');
+      localStorage.setItem(ACTIVE_VIEW_KEY, 'home');
+      sessionStorage.setItem(ACTIVE_VIEW_KEY, 'home');
+      return 'home';
+    }
+
     const saved =
-      localStorage.getItem(ACTIVE_VIEW_KEY) ||
-      sessionStorage.getItem(ACTIVE_VIEW_KEY);
-    if (saved === 'admin' || saved === 'track' || saved === 'home') {
+      sessionStorage.getItem(ACTIVE_VIEW_KEY) ||
+      localStorage.getItem(ACTIVE_VIEW_KEY);
+    if (saved === 'track' || saved === 'home') {
       return saved;
+    }
+    if (saved === 'admin') {
+      const hasActiveStaff = Boolean(localStorage.getItem('swadeep_active_staff_session'));
+      if (hasActiveStaff) {
+        return 'admin';
+      }
     }
   } catch {}
   return 'home';

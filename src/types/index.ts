@@ -152,6 +152,44 @@ export interface Order {
   cancellationRequestedAt?: any;
   cancellationResolvedAt?: any;
   customerEmail?: string;
+  // Loyalty & Reward Coins System (1 Coin = ₹1)
+  customerUid?: string;
+  pointsRedeemed?: number;
+  pointsEarnedEstimate?: number;
+  pointsCredited?: boolean;
+  pointsCreditedAmount?: number;
+  pointsRefunded?: boolean;
+}
+
+export type PointHistoryType =
+  | 'WELCOME'
+  | 'ORDER_EARN'
+  | 'ORDER_REDEEM'
+  | 'FIRST_ORDER_2X'
+  | 'ADMIN_ADJUST'
+  | 'REFUND';
+
+export interface PointTransaction {
+  id: string;
+  points: number;
+  type: PointHistoryType;
+  note: string;
+  date: string;
+}
+
+export interface RewardRulesConfig {
+  enabled: boolean; // default true
+  cashbackPercent: number; // default 5 (5 Coins per ₹100 spent on product subtotal)
+  welcomeBonusCoins: number; // default 50 Coins on first registered signup
+  firstOrderBonusMultiplier: number; // default 2 (2x Coins on 1st delivered order)
+  birthdayBonusCoins: number; // default 150 Coins
+  minOrderForRedeem: number; // default 300 (minimum ₹300 cart subtotal required to redeem)
+  maxRedeemPercent: number; // default 30 (max 30% of cart subtotal payable via coins)
+  coinExpiryDays: number; // default 90 days
+  coinImageUrl?: string; // custom coin brand image URL or base64 data
+  walletTitle?: string; // customizable wallet title (default: "GB Coin Wallet")
+  walletBannerUrl?: string; // active banner shown on GB Coin / Bakery Rewards Wallet screen
+  walletBanners?: string[]; // up to 50 preset/uploaded banners for GB Coin screen
 }
 
 export interface CartItem {
@@ -170,25 +208,36 @@ export interface CustomerDetails {
   email?: string;
 }
 
-export interface CustomerEmailRecord {
-  id: string; // phone or normalized email
-  name: string;
-  email: string;
-  phone: string;
+export interface GuestUserRecord {
+  id: string; // 10-digit phone number (Document ID in 'guests/{phone}')
+  phone: string; // 10-digit phone number
+  name: string; // Latest customer name
+  email: string; // Latest customer email (optional)
+  address: string; // Latest delivery address
   totalOrders: number;
   lastOrderDate: string;
   lastOrderId?: string;
-  createdAt: string;
+  pendingRewardPoints?: number; // Locked loyalty coins earned as a guest before signup
+  createdAt?: string;
+  updatedAt?: any;
 }
+
+export type CustomerEmailRecord = GuestUserRecord;
 
 export interface DeliveryAgent {
   id: string;
   name: string;
   phone: string;
   email: string;
+  authEmail?: string;
+  firebaseUid?: string;
+  hasLoggedInOnce?: boolean;
+  firstLoginAt?: string;
   password?: string;
   vehicleType?: string;
   vehicleNumber?: string;
+  profilePhoto?: string;
+  bannerPhoto?: string;
   status: 'active' | 'inactive' | 'on_delivery';
   activeOrdersCount?: number;
   totalDeliveredCount?: number;
@@ -200,8 +249,14 @@ export interface KitchenStaff {
   name: string;
   phone: string;
   email: string;
+  authEmail?: string;
+  firebaseUid?: string;
+  hasLoggedInOnce?: boolean;
+  firstLoginAt?: string;
   password?: string;
-  role: string; // e.g. "Head Chef", "Fast Food Specialist", "Pastry Chef"
+  role: string;
+  profilePhoto?: string;
+  bannerPhoto?: string;
   status: 'active' | 'inactive';
   createdAt?: any;
 }
@@ -211,8 +266,14 @@ export interface PreparingStaff {
   name: string;
   phone: string;
   email: string;
+  authEmail?: string;
+  firebaseUid?: string;
+  hasLoggedInOnce?: boolean;
+  firstLoginAt?: string;
   password?: string;
-  role: string; // e.g. "Lead Packer", "Party Props Specialist", "Packing Agent"
+  role: string;
+  profilePhoto?: string;
+  bannerPhoto?: string;
   status: 'active' | 'inactive';
   createdAt?: any;
 }
@@ -282,6 +343,7 @@ export interface RestaurantSettings extends WebsiteBrandingSettings {
     notifyCancellationAccepted?: boolean;
     notifyCancellationDeclined?: boolean;
   };
+  rewardRules?: RewardRulesConfig;
 }
 
 export type StaffRole = 'admin' | 'kitchen' | 'preparing' | 'delivery';
@@ -293,6 +355,10 @@ export interface StaffSession {
     name: string;
     email: string;
     phone?: string;
+    profilePhoto?: string;
+    bannerPhoto?: string;
+    vehicleType?: string;
+    vehicleNumber?: string;
   };
 }
 

@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useMemo, ReactNode } from 'react';
 import { Product, CartItem, ProductVariant, ProductExtra } from '../types';
 import { useLocation } from './LocationContext';
 import { triggerHaptic } from '../utils/haptics';
@@ -26,7 +26,13 @@ interface CartContextType {
   getItemQuantity: (productId: string, variantName?: string) => number;
 }
 
+interface CartOpenContextType {
+  isCartOpen: boolean;
+  setIsCartOpen: (open: boolean) => void;
+}
+
 const CartContext = createContext<CartContextType | undefined>(undefined);
+const CartOpenContext = createContext<CartOpenContextType | undefined>(undefined);
 const CART_STORAGE_KEY = 'swadeep_cart_v2';
 
 export function CartProvider({ children }: { children: ReactNode }) {
@@ -58,12 +64,11 @@ export function CartProvider({ children }: { children: ReactNode }) {
     }
   }, [items]);
 
-  const handleSetIsCartOpen = (open: boolean) => {
-    triggerHaptic(open ? 'medium' : 'selection');
+  const handleSetIsCartOpen = useCallback((open: boolean) => {
     setIsCartOpen(open);
-  };
+  }, []);
 
-  const addToCart = (
+  const addToCart = useCallback((
     product: Product,
     quantity: number = 1,
     selectedVariant?: ProductVariant,
@@ -96,14 +101,14 @@ export function CartProvider({ children }: { children: ReactNode }) {
         }
       ];
     });
-  };
+  }, []);
 
-  const removeFromCart = (cartItemId: string) => {
+  const removeFromCart = useCallback((cartItemId: string) => {
     triggerHaptic('heavy');
     setItems((prev) => prev.filter((item) => item.id !== cartItemId));
-  };
+  }, []);
 
-  const updateQuantity = (cartItemId: string, quantity: number) => {
+  const updateQuantity = useCallback((cartItemId: string, quantity: number) => {
     if (quantity <= 0) {
       removeFromCart(cartItemId);
       return;
@@ -114,14 +119,14 @@ export function CartProvider({ children }: { children: ReactNode }) {
         item.id === cartItemId ? { ...item, quantity } : item
       )
     );
-  };
+  }, [removeFromCart]);
 
-  const clearCart = () => {
+  const clearCart = useCallback(() => {
     triggerHaptic('heavy');
     setItems([]);
-  };
+  }, []);
 
-  const getItemQuantity = (productId: string, variantName?: string): number => {
+  const getItemQuantity = useCallback((productId: string, variantName?: string): number => {
     if (variantName) {
       const targetId = `${productId}-${variantName}`;
       const found = items.find((i) => i.id === targetId);
@@ -130,43 +135,77 @@ export function CartProvider({ children }: { children: ReactNode }) {
     return items
       .filter((i) => i.product.id === productId)
       .reduce((sum, i) => sum + i.quantity, 0);
-  };
+  }, [items]);
 
-  const totalItems = items.reduce((sum, item) => sum + item.quantity, 0);
-  const subtotal = items.reduce((sum, item) => {
-    const basePrice = item.selectedVariant ? item.selectedVariant.price : item.product.price;
-    const extrasTotal = item.selectedExtras && item.selectedExtras.length > 0
-      ? item.selectedExtras.reduce((eSum, ex) => eSum + (Number(ex.price) || 0), 0)
-      : 0;
-    const unitPrice = basePrice + extrasTotal;
-    return sum + unitPrice * item.quantity;
-  }, 0);
+  const { totalItems, subtotal } = useMemo(() => {
+    let count = 0;
+    let sub = 0;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      count += item.quantity;
+      const basePrice = item.selectedVariant ? item.selectedVariant.price : item.product.price;
+      const extrasTotal = item.selectedExtras && item.selectedExtras.length > 0
+        ? item.selectedExtras.reduce((eSum, ex) => eSum + (Number(ex.price) || 0), 0)
+        : 0;
+      sub += (basePrice + extrasTotal) * item.quantity;
+    }
+    return { totalItems: count, subtotal: sub };
+  }, [items]);
 
   const effectiveDeliveryFee = items.length === 0 ? 0 : deliveryFee;
   const totalAmount = subtotal + effectiveDeliveryFee;
 
+  // Main CartContext value intentionally excludes reactive isCartOpen changes so 50+ ProductCards never re-render when opening/closing CartDrawer
+  const cartValue = useMemo<CartContextType>(
+    () => ({
+      items,
+      addToCart,
+      removeFromCart,
+      updateQuantity,
+      clearCart,
+      totalItems,
+      subtotal,
+      deliveryFee: effectiveDeliveryFee,
+      totalAmount,
+      distanceKm,
+      feeTierText,
+      isFreeDelivery,
+      isCartOpen: false,
+      setIsCartOpen: handleSetIsCartOpen,
+      getItemQuantity,
+    }),
+    [
+      items,
+      addToCart,
+      removeFromCart,
+      updateQuantity,
+      clearCart,
+      totalItems,
+      subtotal,
+      effectiveDeliveryFee,
+      totalAmount,
+      distanceKm,
+      feeTierText,
+      isFreeDelivery,
+      handleSetIsCartOpen,
+      getItemQuantity,
+    ]
+  );
+
+  const cartOpenValue = useMemo<CartOpenContextType>(
+    () => ({
+      isCartOpen,
+      setIsCartOpen: handleSetIsCartOpen,
+    }),
+    [isCartOpen, handleSetIsCartOpen]
+  );
+
   return (
-    <CartContext.Provider
-      value={{
-        items,
-        addToCart,
-        removeFromCart,
-        updateQuantity,
-        clearCart,
-        totalItems,
-        subtotal,
-        deliveryFee: effectiveDeliveryFee,
-        totalAmount,
-        distanceKm,
-        feeTierText,
-        isFreeDelivery,
-        isCartOpen,
-        setIsCartOpen: handleSetIsCartOpen,
-        getItemQuantity,
-      }}
-    >
-      {children}
-    </CartContext.Provider>
+    <CartOpenContext.Provider value={cartOpenValue}>
+      <CartContext.Provider value={cartValue}>
+        {children}
+      </CartContext.Provider>
+    </CartOpenContext.Provider>
   );
 }
 
@@ -174,6 +213,14 @@ export function useCart() {
   const context = useContext(CartContext);
   if (!context) {
     throw new Error('useCart must be used within a CartProvider');
+  }
+  return context;
+}
+
+export function useCartOpen() {
+  const context = useContext(CartOpenContext);
+  if (!context) {
+    throw new Error('useCartOpen must be used within a CartProvider');
   }
   return context;
 }

@@ -25,16 +25,19 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { TrackOrderPage } from './components/TrackOrderPage';
 import { BakeryClosedQuotaScreen } from './components/BakeryClosedQuotaScreen';
 import { Footer } from './components/Footer';
-import { AnimatedAmbientBackground } from './components/AnimatedAmbientBackground';
 import { ReadLimitProtectionBanner } from './components/ReadLimitProtectionBanner';
 import { PortalErrorBoundary } from './components/PortalErrorBoundary';
-import AdminLogin from './components/admin/AdminLogin';
 import AdminDashboard from './components/admin/AdminDashboard';
 import KitchenDisplayPage from './components/kitchen/KitchenDisplayPage';
 import PreparingDisplayPage from './components/preparing/PreparingDisplayPage';
 import DeliveryAgentPortal from './components/delivery/DeliveryAgentPortal';
 
-import { getSavedStaffSession, clearStaffSession } from './services/staffService';
+import {
+  getSavedStaffSession,
+  clearStaffSession,
+  saveStaffSession,
+  markAccountLoggedInOnce,
+} from './services/staffService';
 import {
   subscribeToCategories,
   getCachedCategories,
@@ -57,10 +60,23 @@ import {
   checkAndNotifyCustomerOrderStatus,
   registerCustomerOrderForNotifications,
 } from './services/customerNotificationService';
-import { registerPushSubscription } from './utils/sound';
+import { registerPushSubscription, syncServiceWorkerNotificationState } from './utils/sound';
 import { getCustomerOwnOrders } from './services/orderArchiveService';
+import { CustomerProfileView } from './components/CustomerProfileView';
+import { CustomerAuthScreen } from './components/CustomerAuthScreen';
+import { StorefrontHeroSection } from './components/StorefrontHeroSection';
+import {
+  getCachedCustomerProfile,
+  isEffectiveAdminUser,
+  isEffectiveStaffOrAdminUser,
+  buildStaffSessionFromProfile,
+  CustomerProfileData,
+  fetchCustomerProfile,
+  purgeLegacyAdminSessions,
+} from './components/customerUserHelper';
 
-import { UtensilsCrossed, RefreshCw, Heart, Search, X } from 'lucide-react';
+import { getCachedUserPresets } from './components/admin/userPresetsHelper';
+import { UtensilsCrossed, RefreshCw, Heart, Search, X, User, Cake, ShoppingCart } from 'lucide-react';
 
 const PortalLoadingFallback: React.FC = () => (
   <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-4">
@@ -73,35 +89,119 @@ const PortalLoadingFallback: React.FC = () => (
 
 function MainApp() {
   const { user, loading: authLoading, signOut } = useAuth();
-  const { isCartOpen, setIsCartOpen, clearCart, addToCart } = useCart();
+  const { setIsCartOpen, clearCart, addToCart, totalItems } = useCart();
   const { settings } = useLocation();
 
-  // Navigation views: 'home' | 'track' | 'admin' - Persisted cross-session
-  const [currentView, setCurrentViewState] = useState<'home' | 'track' | 'admin'>(() => getSavedActiveView());
-
-  // Keep admin portal mounted in memory once visited or pre-warmed after startup
-  const [hasVisitedAdmin, setHasVisitedAdmin] = useState<boolean>(() => currentView === 'admin');
+  // Reactive Customer Profile State so role ('admin' | 'rider' | 'kitchen' | 'prep' | 'user') updates immediately
+  const [customerProfile, setCustomerProfile] = useState<CustomerProfileData | null>(() =>
+    getCachedCustomerProfile()
+  );
 
   useEffect(() => {
-    if (currentView === 'admin') {
-      setHasVisitedAdmin(true);
-      return;
-    }
-    // Background pre-warm after 150ms so even the very first admin click is 0ms instant
-    const timer = setTimeout(() => {
-      setHasVisitedAdmin(true);
-    }, 150);
-    return () => clearTimeout(timer);
-  }, [currentView]);
+    const handleProfileUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<CustomerProfileData | null>).detail;
+      setCustomerProfile(detail ?? getCachedCustomerProfile());
+    };
+    window.addEventListener('swadeep_customer_profile_updated', handleProfileUpdated);
+    return () => window.removeEventListener('swadeep_customer_profile_updated', handleProfileUpdated);
+  }, []);
 
-  // Staff Session (Role-based: admin, kitchen, delivery)
+  useEffect(() => {
+    if (user?.uid) {
+      fetchCustomerProfile(user.uid).then((prof) => {
+        if (prof) setCustomerProfile(prof);
+      });
+    } else if (!authLoading && !user) {
+      setCustomerProfile(null);
+      purgeLegacyAdminSessions(null, null);
+    }
+  }, [user, authLoading]);
+
+  // Staff Session (Role-based: admin, kitchen, preparing, delivery)
   const [staffSession, setStaffSession] = useState<StaffSession | null>(() => getSavedStaffSession());
+
+  // Listen for recovered staff session events & ensure any active staff session has marked first login
+  useEffect(() => {
+    const handleRecovered = (e: Event) => {
+      const detail = (e as CustomEvent<StaffSession | null>).detail;
+      if (detail) {
+        setStaffSession(detail);
+      } else {
+        setStaffSession(getSavedStaffSession());
+      }
+    };
+    window.addEventListener('swadeep_staff_session_recovered', handleRecovered);
+    return () => window.removeEventListener('swadeep_staff_session_recovered', handleRecovered);
+  }, []);
+
+  // Resolve effective session directly from the logged-in user's role in customerProfile
+  const effectiveStaffSession = useMemo<StaffSession | null>(() => {
+    if (!user && !authLoading) {
+      return null;
+    }
+    if (user) {
+      const fromProfile = buildStaffSessionFromProfile(
+        user.uid,
+        customerProfile,
+        user.email,
+        user.displayName
+      );
+      if (fromProfile) return fromProfile;
+      return null;
+    }
+    return staffSession;
+  }, [staffSession, user, customerProfile, authLoading]);
+
+  const hasAdminRights = useMemo<boolean>(() => {
+    return Boolean(effectiveStaffSession) || Boolean(user && isEffectiveStaffOrAdminUser(user, customerProfile));
+  }, [effectiveStaffSession, user, customerProfile]);
+
+  useEffect(() => {
+    if (effectiveStaffSession) {
+      if (!staffSession) {
+        setStaffSession(effectiveStaffSession);
+        saveStaffSession(effectiveStaffSession);
+      }
+      markAccountLoggedInOnce(
+        effectiveStaffSession.role,
+        effectiveStaffSession.data.id,
+        effectiveStaffSession.data.email
+      ).catch(() => {});
+    }
+  }, [effectiveStaffSession, staffSession]);
+
+  // Navigation views: 'home' | 'track' | 'admin' - Always defaults to 'home' on app start and login
+  const [currentView, setCurrentViewState] = useState<'home' | 'track' | 'admin'>(() => {
+    const saved = getSavedActiveView();
+    return saved;
+  });
+
+  // Never allow currentView to stay on 'admin' if the user is not an authorized Admin/Staff
+  useEffect(() => {
+    if (!authLoading && currentView === 'admin' && !hasAdminRights) {
+      setCurrentViewState('home');
+      saveActiveView('home');
+    }
+  }, [authLoading, currentView, hasAdminRights]);
+
+  // Keep admin/staff portal mounted in memory only for authorized Admin/Staff accounts
+  const [hasVisitedAdmin, setHasVisitedAdmin] = useState<boolean>(
+    () => hasAdminRights
+  );
+
+  useEffect(() => {
+    if (hasAdminRights) {
+      setHasVisitedAdmin(true);
+    } else {
+      setHasVisitedAdmin(false);
+    }
+  }, [hasAdminRights]);
 
   // Synchronize Android top status bar & bottom gesture home-indicator bar colors (eliminates bottom "black patti")
   useEffect(() => {
     const isAdminView = currentView === 'admin';
-    const topThemeColor = isAdminView ? '#0A0A0C' : '#ffffff';
-    const bottomNavColor = isAdminView ? '#0A0A0C' : '#f6f8fb';
+    const topThemeColor = isAdminView ? '#F2F2F7' : '#ffffff';
+    const bottomNavColor = isAdminView ? '#F2F2F7' : '#ffffff';
 
     try {
       document.documentElement.classList.toggle('admin-mode-active', isAdminView);
@@ -122,33 +222,70 @@ function MainApp() {
 
   // Global Background & Closed-App Notification Subscription + Live SSE Order Status Monitor (0 Firestore reads)
   useEffect(() => {
-    // 1. Register existing customer orders on this device for Web Push & Service Worker sync
-    try {
-      const ownOrders = getCustomerOwnOrders();
-      ownOrders.forEach((o: any) => {
-        const oid = o?.orderId || o?.id;
-        if (oid) {
-          registerCustomerOrderForNotifications(String(oid), o?.phone);
+    const syncDevicePushSubscriptions = () => {
+      // 1. Register existing customer orders on this device for Web Push & Service Worker sync
+      try {
+        const ownOrders = getCustomerOwnOrders();
+        ownOrders.forEach((o: any) => {
+          const oid = o?.orderId || o?.id;
+          if (oid) {
+            registerCustomerOrderForNotifications(String(oid), o?.phone);
+          }
+        });
+        const trackedIds = getCustomerTrackedOrderIds();
+        const userPhone = String(customerProfile?.PHONE || (customerProfile as any)?.phone || user?.phoneNumber || '')
+          .replace(/\D/g, '')
+          .slice(-10);
+        if (
+          trackedIds.length > 0 ||
+          (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted')
+        ) {
+          registerPushSubscription('customer', {
+            orderIds: trackedIds,
+            phone: userPhone,
+            email: user?.email || customerProfile?.EMAIL || '',
+          }).catch(() => {});
         }
-      });
-      const trackedIds = getCustomerTrackedOrderIds();
-      if (trackedIds.length > 0) {
-        registerPushSubscription('customer', { orderIds: trackedIds }).catch(() => {});
-      }
-    } catch {}
+      } catch {}
 
-    // 2. If Admin or Staff is logged in (or previously logged in on this device), register Admin Web Push
-    const isAdminOrStaff =
-      Boolean(user) ||
-      Boolean(staffSession) ||
-      localStorage.getItem('swadeep_is_admin_device') === 'true';
-    if (isAdminOrStaff) {
-      registerPushSubscription('admin', { isAdminDevice: true }).catch(() => {});
-    }
+      // 2. If Admin or Staff is logged in, register Role-Wise Closed-App Web Push Notifications
+      if (effectiveStaffSession) {
+        try {
+          localStorage.setItem('swadeep_is_admin_device', 'true');
+        } catch {}
+        registerPushSubscription(effectiveStaffSession.role, {
+          staffId: effectiveStaffSession.data.id,
+          email: effectiveStaffSession.data.email,
+          isAdminDevice: true,
+        }).catch(() => {});
+      } else if (user && isEffectiveAdminUser(user, customerProfile)) {
+        try {
+          localStorage.setItem('swadeep_is_admin_device', 'true');
+        } catch {}
+        registerPushSubscription('admin', {
+          email: user.email || '',
+          isAdminDevice: true,
+        }).catch(() => {});
+      }
+    };
+
+    syncDevicePushSubscriptions();
+
+    const handleVisibilityChange = () => {
+      if (
+        document.visibilityState === 'visible' &&
+        typeof window !== 'undefined' &&
+        'Notification' in window &&
+        Notification.permission === 'granted'
+      ) {
+        syncDevicePushSubscriptions();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     // 3. Global SSE listener for Customer Order Status changes (works even on Home screen, 0 Firestore reads!)
     const unsubSSE = subscribeToLiveSync({
-      onOrders: (liveOrders) => {
+      onOrdersUpdate: (liveOrders: any[]) => {
         if (!Array.isArray(liveOrders) || liveOrders.length === 0) return;
         const trackedIds = getCustomerTrackedOrderIds();
         if (trackedIds.length === 0) return;
@@ -167,7 +304,13 @@ function MainApp() {
       const data = event.data;
       if (!data || typeof data !== 'object') return;
       if (data.type === 'NAVIGATE_FROM_NOTIFICATION') {
-        if (data.role === 'admin' || String(data.url || '').includes('admin')) {
+        const isStaffOrAdminTarget =
+          data.role === 'admin' ||
+          data.role === 'kitchen' ||
+          data.role === 'preparing' ||
+          data.role === 'delivery' ||
+          String(data.url || '').includes('admin');
+        if (isStaffOrAdminTarget && hasAdminRights) {
           setCurrentViewState('admin');
           saveActiveView('admin');
         } else if (data.role === 'customer' || String(data.url || '').includes('track')) {
@@ -184,25 +327,25 @@ function MainApp() {
       navigator.serviceWorker.addEventListener('message', handleSwMessage);
     }
 
-    // Also check initial URL hash (#admin or #track) when launched from closed state via notification tap
+    // Check URL hash (#track) when launched from notification tap; never auto-force #admin on launch
     try {
       const hash = window.location.hash.toLowerCase();
-      if (hash === '#admin') {
-        setCurrentViewState('admin');
-        saveActiveView('admin');
-      } else if (hash === '#track') {
+      if (hash === '#track') {
         setCurrentViewState('track');
         saveActiveView('track');
+      } else if (hash === '#admin') {
+        window.history.replaceState(null, '', window.location.pathname);
       }
     } catch {}
 
     return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       unsubSSE();
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker.removeEventListener('message', handleSwMessage);
       }
     };
-  }, [user, staffSession]);
+  }, [user, effectiveStaffSession, customerProfile, hasAdminRights]);
 
   // Tracking query passed from checkout or recent order
   const [trackingOrderId, setTrackingOrderId] = useState('');
@@ -234,6 +377,14 @@ function MainApp() {
   // Search & Category Filter - Persisted cross-session with Landing Screen default support
   const [searchQuery, setSearchQuery] = useState('');
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
+  const [isProfileAlertOpen, setIsProfileAlertOpen] = useState(false);
+  const [isAuthScreenOpen, setIsAuthScreenOpen] = useState(false);
+  const [logoImgError, setLogoImgError] = useState(false);
+
+  useEffect(() => {
+    setLogoImgError(false);
+  }, [settings?.headerLogoUrl]);
+
   const [activeCategory, setActiveCategoryState] = useState<string>(() => {
     const landingDefault = getCachedDefaultLandingCategory();
     if (landingDefault) return landingDefault;
@@ -250,13 +401,39 @@ function MainApp() {
   const currentScrollKeyRef = useRef(getCurrentScrollKey());
   currentScrollKeyRef.current = getCurrentScrollKey();
 
-  // Custom view switch handler that preserves and restores scroll positions
+  // Helper to smoothly & immediately reset page scroll to top on any tab/route/view switch
+  const scrollPageToTop = () => {
+    isNavVisibleRef.current = true;
+    setIsNavVisible(true);
+    downAccumRef.current = 0;
+    upAccumRef.current = 0;
+    lastScrollYRef.current = 0;
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
+    }
+  };
+
+  // Custom view switch handler that scrolls immediately to top on tab/route switch
   const setCurrentView = (nextView: 'home' | 'track' | 'admin') => {
-    if (nextView === currentView) return;
+    // Strict Role Guard: Only permitted admins or staff can navigate to admin view
+    if (nextView === 'admin') {
+      const hasAdminRights = Boolean(effectiveStaffSession) || isEffectiveAdminUser(user, getCachedCustomerProfile());
+      if (!hasAdminRights) {
+        return;
+      }
+    }
+
     triggerHaptic('selection');
-    // 1. Save scroll position of previous view
-    const prevKey = getCurrentScrollKey(currentView, activeCategory);
-    saveScrollPosition(prevKey, window.scrollY);
+    if (nextView === currentView) {
+      scrollPageToTop();
+      return;
+    }
+
+    // 1. Reset saved scroll position of target view to 0 so new tab starts at top
+    const nextKey = getCurrentScrollKey(nextView, activeCategory);
+    saveScrollPosition(nextKey, 0);
 
     // 2. Set new view & persist
     setCurrentViewState(nextView);
@@ -274,26 +451,28 @@ function MainApp() {
       } catch {}
     }
 
-    // 3. Restore scroll position of next view
-    const nextKey = getCurrentScrollKey(nextView, activeCategory);
-    restoreScrollPosition(nextKey);
+    // 3. Scroll immediately to top
+    scrollPageToTop();
   };
 
-  // Custom category switch handler that preserves and restores scroll positions per category
+  // Custom category switch handler that scrolls to top when switching category/Liked
   const setActiveCategory = (nextCat: string) => {
-    if (nextCat === activeCategory) return;
     triggerHaptic('selection');
-    // 1. Save scroll position of current category
-    const prevKey = getCurrentScrollKey(currentView, activeCategory);
-    saveScrollPosition(prevKey, window.scrollY);
+    if (nextCat === activeCategory) {
+      scrollPageToTop();
+      return;
+    }
+
+    // 1. Reset saved scroll position for target category to top
+    const nextKey = getCurrentScrollKey(currentView, nextCat);
+    saveScrollPosition(nextKey, 0);
 
     // 2. Set new category & persist
     setActiveCategoryState(nextCat);
     saveActiveCategory(nextCat);
 
-    // 3. Restore scroll position of next category (or top if not visited)
-    const nextKey = getCurrentScrollKey(currentView, nextCat);
-    restoreScrollPosition(nextKey);
+    // 3. Scroll to top so user sees fresh category items from top
+    scrollPageToTop();
   };
 
   // Favorites / Liked Products State (Stored locally)
@@ -378,6 +557,14 @@ function MainApp() {
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [confirmedOrder, setConfirmedOrder] = useState<Order | null>(null);
 
+  const customerOrdersCount = useMemo(() => {
+    try {
+      return getCustomerOwnOrders().length;
+    } catch {
+      return 0;
+    }
+  }, [confirmedOrder, isProfileAlertOpen]);
+
   // Master Modal History Navigator (Home <-> Cart <-> Order Confirmation)
   useEffect(() => {
     const handlePopState = (event: PopStateEvent) => {
@@ -404,8 +591,6 @@ function MainApp() {
     setIsCartOpen(false);
   }, [setIsCartOpen]);
 
-  const menuSectionRef = useRef<HTMLDivElement>(null);
-
   const [isNavVisible, setIsNavVisible] = useState(true);
   const isNavVisibleRef = useRef(true);
   const downAccumRef = useRef(0);
@@ -426,9 +611,10 @@ function MainApp() {
     updateNavVisibility(true);
   }, [currentView, updateNavVisibility]);
 
-  // Synchronized scroll direction listener for both Header and MobileBottomNav:
-  // - Downscroll >= 24px: smoothly slides Header up and BottomNav down
-  // - Upscroll >= 16px or Page Top (<= 24px): smoothly slides them back into view
+  // Synchronized scroll direction listener for Top Brand Header and MobileBottomNav:
+  // - Category Pills Bar NEVER hides (slides flush to top when Header hides, sits right below Header when Header reveals)
+  // - Downscroll >= 18px: smoothly slides Header up and BottomNav down
+  // - Upscroll >= 12px or Page Top (<= 24px): smoothly slides Header and BottomNav back into view
   useEffect(() => {
     lastScrollYRef.current = typeof window !== 'undefined' ? window.scrollY || window.pageYOffset || 0 : 0;
 
@@ -444,15 +630,21 @@ function MainApp() {
       rAFRef.current = window.requestAnimationFrame(() => {
         rAFRef.current = null;
 
-        const currentY = Math.max(0, window.scrollY || window.pageYOffset || 0);
+        const rawY = window.scrollY || window.pageYOffset || 0;
+        const maxScroll = Math.max(
+          0,
+          (document.documentElement.scrollHeight || document.body.scrollHeight || 0) - window.innerHeight
+        );
+        // Clamp to ignore iOS/Android top & bottom rubber-band bounce
+        const currentY = maxScroll > 0 ? Math.max(0, Math.min(rawY, maxScroll)) : Math.max(0, rawY);
         const deltaY = currentY - lastScrollYRef.current;
 
-        // When at or near the top of the page, always stay visible
+        // When at or near the top of the page (<= 24px), always keep Header & BottomNav visible
         if (currentY <= 24) {
           downAccumRef.current = 0;
           upAccumRef.current = 0;
           updateNavVisibility(true);
-        } else {
+        } else if (Math.abs(deltaY) >= 0.5) {
           if (deltaY > 0) {
             downAccumRef.current += deltaY;
             upAccumRef.current = 0;
@@ -461,9 +653,10 @@ function MainApp() {
             downAccumRef.current = 0;
           }
 
-          if (downAccumRef.current >= 24) {
+          // Smooth hysteresis: hide after 18px downscroll past top 36px; reveal after 12px upscroll
+          if (downAccumRef.current >= 18 && currentY > 36) {
             updateNavVisibility(false);
-          } else if (upAccumRef.current >= 16) {
+          } else if (upAccumRef.current >= 12) {
             updateNavVisibility(true);
           }
         }
@@ -504,11 +697,63 @@ function MainApp() {
   productsRef.current = products;
 
   const updateProductsIfChanged = useCallback((nextList: Product[]) => {
-    const nextSig = computeCatalogSignature(nextList);
+    let mergedList = nextList;
+    try {
+      const raw = localStorage.getItem('swadeep_recent_saved_products_v1');
+      if (raw) {
+        const recent = JSON.parse(raw);
+        if (Array.isArray(recent) && recent.length > 0) {
+          let deletedIds = new Set<string>();
+          try {
+            const delRaw = localStorage.getItem('swadeep_deleted_product_ids');
+            if (delRaw) deletedIds = new Set(JSON.parse(delRaw));
+          } catch {}
+          const validRecent = recent.filter((p: any) => p && p.id && !deletedIds.has(String(p.id)));
+          if (validRecent.length > 0) {
+            mergedList = [...nextList];
+            const prevMap = new Map(productsRef.current.map((p) => [String(p.id), p]));
+            const missingToReconcile: Product[] = [];
+            for (let i = validRecent.length - 1; i >= 0; i--) {
+              const saved = validRecent[i];
+              const fullSaved = prevMap.get(String(saved.id)) || saved;
+              const idx = mergedList.findIndex((p) => String(p.id) === String(saved.id));
+              if (idx === -1) {
+                mergedList.unshift(fullSaved);
+                missingToReconcile.push(fullSaved);
+              } else {
+                mergedList[idx] = {
+                  ...fullSaved,
+                  ...mergedList[idx],
+                  imageUrl: mergedList[idx].imageUrl || fullSaved.imageUrl,
+                  images: (mergedList[idx].images && mergedList[idx].images!.length > 0) ? mergedList[idx].images : fullSaved.images,
+                };
+              }
+            }
+            if (missingToReconcile.length > 0) {
+              const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+              const staffToken = localStorage.getItem('swadeep_staff_auth_token');
+              if (staffToken) headers['X-Staff-Token'] = staffToken;
+              const fbToken = localStorage.getItem('swadeep_firebase_id_token');
+              if (fbToken) headers['X-Firebase-Token'] = fbToken;
+              fetch('/api/products/reconcile', {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({
+                  upsertProducts: missingToReconcile,
+                  deletedIds: Array.from(deletedIds),
+                }),
+              }).catch(() => {});
+            }
+          }
+        }
+      }
+    } catch {}
+
+    const nextSig = computeCatalogSignature(mergedList);
     if (nextSig !== catalogSigRef.current) {
       catalogSigRef.current = nextSig;
-      productsRef.current = nextList;
-      setProducts(nextList);
+      productsRef.current = mergedList;
+      setProducts(mergedList);
     }
   }, [computeCatalogSignature]);
 
@@ -788,69 +1033,220 @@ function MainApp() {
     window.scrollTo({ top: 0, behavior: 'instant' });
   };
 
-  const handleStaffLoginSuccess = (session: StaffSession) => {
-    setStaffSession(session);
-  };
-
   const handleStaffLogout = () => {
     clearStaffSession();
     setStaffSession(null);
+    try {
+      localStorage.removeItem('swadeep_auth_cached');
+      localStorage.removeItem('swadeep_is_admin_device');
+    } catch {}
+    syncServiceWorkerNotificationState({
+      isAdminDevice: false,
+      staffRole: '',
+      staffId: '',
+    }).catch(() => {});
     signOut();
   };
 
-  const isOverlayOpen = Boolean(selectedProductForModal || isCartOpen || isCheckoutOpen || confirmedOrder);
+  const isHeaderVisible = isNavVisible || isMobileSearchOpen;
+  // Only display avatar image if the user is authenticated; if logged out, keep empty so clean normal User SVG displays
+  const activeHeaderAvatar = user && customerProfile?.profilePhoto ? customerProfile.profilePhoto : '';
 
   return (
     <>
       {/* Storefront View Root (0ms Instant Switch & Persistent State) */}
       <div
         id="storefront-view-root"
-        className={currentView === 'admin' ? 'hidden' : 'relative min-h-screen w-full max-w-full overflow-x-clip flex flex-col justify-between selection:bg-slate-200 selection:text-slate-900 pb-8'}
+        className={currentView === 'admin' && hasAdminRights ? 'hidden' : 'relative min-h-screen w-full max-w-full bg-[#FFFFFF] flex flex-col justify-between selection:bg-slate-200 selection:text-slate-900'}
       >
         <ReadLimitProtectionBanner />
-        <AnimatedAmbientBackground />
 
-        <div className={isOverlayOpen ? 'contents invisible pointer-events-none' : 'contents'}>
-        {/* Header Container: Solid pure white matching phone status bar 100%, hides/shows in sync with bottom dock */}
-      <header
-        className={`fixed top-0 left-0 right-0 z-40 w-full transform-gpu transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] bg-white border-b border-slate-100/60 shadow-[0_1px_3px_rgba(15,23,42,0.03)] pt-[max(env(safe-area-inset-top,0.5rem),0.5rem)] sm:pt-3 pb-1 sm:pb-2.5 ${
-          currentView !== 'home' ? 'hidden sm:block' : ''
-        } ${
-          isNavVisible ? 'translate-y-0 pointer-events-auto' : '-translate-y-full pointer-events-none'
-        }`}
-      >
-        <div className="w-full max-w-5xl mx-auto px-3 sm:px-6">
-          {/* Desktop Floating Navigation Dock - Completely Removed on Phone View */}
-          <div className="hidden sm:block">
-            <Navbar
-              currentView={currentView}
-              setCurrentView={setCurrentView}
-              searchQuery={searchQuery}
-              setSearchQuery={setSearchQuery}
-            />
-          </div>
+        {/* 1. Decoupled Fixed Top Brand Header (Slides out on down-scroll, reveals on up-scroll) */}
+        {currentView === 'home' && (
+          <header
+            className={`fixed top-0 left-0 right-0 z-40 w-full h-14 bg-[#FFFFFF] transform-gpu transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
+              isHeaderVisible
+                ? 'translate-y-0 pointer-events-auto'
+                : '-translate-y-full pointer-events-none'
+            }`}
+          >
+            <div className="w-full max-w-5xl mx-auto bg-[#FFFFFF] px-4 h-14 flex items-center justify-between">
+              {/* Left Side: Original Gidhaur Bakery Logo */}
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic('selection');
+                  setCurrentView('home');
+                  scrollPageToTop();
+                }}
+                className="flex items-center text-left focus:outline-none active:scale-95 transition-transform cursor-pointer"
+                id="gidhaur-mobile-logo-btn"
+                aria-label={settings?.restaurantName || 'Gidhaur Bakery'}
+              >
+                {settings?.headerLogoUrl && !logoImgError ? (
+                  <img
+                    src={settings.headerLogoUrl}
+                    alt={settings?.restaurantName || 'Gidhaur Bakery'}
+                    onError={() => setLogoImgError(true)}
+                    referrerPolicy="no-referrer"
+                    className="h-9 sm:h-10 w-auto max-w-[170px] object-contain"
+                  />
+                ) : (
+                  <div className="h-9 sm:h-10 px-3 rounded-[10px] bg-[#111827] text-white flex items-center justify-center gap-2 shrink-0 shadow-2xs">
+                    <Cake className="w-5 h-5 stroke-[2]" />
+                  </div>
+                )}
+              </button>
 
-          {/* Categories Section on Mobile/Desktop OR Top Search Input when Search clicked on mobile */}
-          {currentView === 'home' && (
-            <div className="w-full sm:pt-2">
+              {/* Right Side: Desktop (Order & My Cart) + Search + Rainbow-Ring Profile Photo */}
+              <div className="flex items-center gap-2 sm:gap-2.5">
+                {/* Desktop Only: Order Button (To the left of Search) */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    setCurrentView('track');
+                    scrollPageToTop();
+                  }}
+                  className="hidden sm:flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-[#F2F2F7] hover:bg-[#E5E5EA] text-[#1D1D1F] font-bold text-xs active:scale-95 transition-all cursor-pointer"
+                  id="top-header-order-btn"
+                  aria-label="Orders"
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    xmlns="http://www.w3.org/2000/svg"
+                    className="w-4 h-4 text-[#1D1D1F] shrink-0"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <path
+                      d="M3.29 7L12 12l8.71-5"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <path
+                      d="M12 22V12"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <path
+                      d="M7.5 4.21l9 5.19"
+                      stroke="currentColor"
+                      strokeWidth="1.9"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                  <span>Order</span>
+                </button>
+
+                {/* Desktop Only: My Cart Button (To the left of Search) */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('medium');
+                    setIsCartOpen(true);
+                  }}
+                  className="hidden sm:flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-[#F2F2F7] hover:bg-[#E5E5EA] text-[#1D1D1F] font-bold text-xs relative active:scale-95 transition-all cursor-pointer"
+                  id="top-header-cart-btn"
+                  aria-label={`My Cart (${totalItems} items)`}
+                >
+                  <ShoppingCart className="w-4 h-4 text-[#1D1D1F] stroke-[2.1] shrink-0" />
+                  <span>My Cart</span>
+                  {totalItems > 0 && (
+                    <span className="bg-red-600 text-white text-[11px] font-black min-w-5 h-5 px-1.5 rounded-full flex items-center justify-center shadow-xs leading-none font-mono">
+                      {totalItems}
+                    </span>
+                  )}
+                </button>
+
+                {/* Search Button (Mobile & Desktop) */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    setIsMobileSearchOpen((prev) => !prev);
+                  }}
+                  className="w-9 h-9 rounded-full bg-[#F2F2F7] hover:bg-[#E5E5EA] flex items-center justify-center text-[#1D1D1F] active:scale-95 transition-all cursor-pointer shrink-0"
+                  id="top-header-search-btn"
+                  aria-label="Search"
+                >
+                  <Search className="w-[18px] h-[18px] text-[#1D1D1F] stroke-[2]" />
+                </button>
+
+                {/* Profile Button: Clean SVG icon when logged out, custom avatar with ring when logged in */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    if (!user) {
+                      setIsAuthScreenOpen(true);
+                    } else {
+                      setIsProfileAlertOpen(true);
+                    }
+                  }}
+                  className={`w-9 h-9 rounded-full flex items-center justify-center active:scale-95 transition-all cursor-pointer shrink-0 overflow-hidden ${
+                    user && activeHeaderAvatar
+                      ? 'p-[2px] bg-gradient-to-tr from-[#F43F5E] via-[#F59E0B] to-[#10B981] shadow-xs'
+                      : 'bg-[#F2F2F7] hover:bg-[#E5E5EA] text-[#1D1D1F]'
+                  }`}
+                  id="top-header-profile-btn"
+                  aria-label="Profile"
+                >
+                  {user && activeHeaderAvatar ? (
+                    <div className="bg-white rounded-full w-full h-full flex items-center justify-center overflow-hidden">
+                      <img
+                        src={activeHeaderAvatar}
+                        alt="Profile"
+                        className="w-full h-full object-cover rounded-full"
+                      />
+                    </div>
+                  ) : (
+                    <User className="w-[18px] h-[18px] text-[#1D1D1F] stroke-[1.8]" />
+                  )}
+                </button>
+              </div>
+            </div>
+          </header>
+        )}
+
+        {/* 2. Decoupled Sticky Category Pills Bar (NEVER hides; transparent background with zero white patti; pinned at top-0 when header hides) */}
+        {currentView === 'home' && (
+          <div
+            className={`sticky top-0 z-30 w-full bg-transparent border-none shadow-none pointer-events-none transform-gpu transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
+              isHeaderVisible ? 'translate-y-14' : 'translate-y-0'
+            }`}
+          >
+            <div className="w-full max-w-5xl mx-auto bg-transparent">
               {isMobileSearchOpen ? (
-                <div className="flex sm:hidden items-center gap-2.5 w-full py-1 animate-in fade-in slide-in-from-top-1 duration-150">
-                  <div className="flex items-center flex-1 bg-slate-100 rounded-full px-3.5 py-2 border border-slate-200/80 shadow-2xs">
-                    <Search className="w-4.5 h-4.5 text-slate-400 shrink-0 mr-2" />
+                <div className="pointer-events-auto flex items-center gap-2.5 mx-3.5 my-2 bg-[#FFFFFF] border border-[#E5E7EB] shadow-[0_4px_14px_rgba(0,0,0,0.08)] rounded-full px-2.5 py-1.5 animate-in fade-in slide-in-from-top-1 duration-150">
+                  <div className="flex items-center flex-1 bg-[#F2F2F7] rounded-full px-3.5 py-1.5 border border-[#E5E5EA]">
+                    <Search className="w-4 h-4 text-[#8E8E93] shrink-0 mr-2" />
                     <input
                       autoFocus
                       type="text"
                       placeholder="Search sweets, cakes, dishes..."
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      className="w-full text-sm text-slate-900 placeholder:text-slate-400 bg-transparent focus:outline-none font-medium"
+                      className="w-full text-[13px] text-[#1D1D1F] placeholder:text-[#8E8E93] bg-transparent focus:outline-none font-medium"
                       id="mobile-top-search-input"
                     />
                     {searchQuery && (
                       <button
                         type="button"
                         onClick={() => setSearchQuery('')}
-                        className="text-slate-400 hover:text-slate-700 w-5 h-5 flex items-center justify-center rounded-full bg-slate-200 text-xs shrink-0 cursor-pointer"
+                        className="text-[#8E8E93] hover:text-[#1D1D1F] w-5 h-5 flex items-center justify-center rounded-full bg-[#E5E5EA] text-xs shrink-0 cursor-pointer"
                         aria-label="Clear search"
                       >
                         <X className="w-3.5 h-3.5" />
@@ -863,7 +1259,7 @@ function MainApp() {
                       setIsMobileSearchOpen(false);
                       setSearchQuery('');
                     }}
-                    className="text-xs font-bold text-slate-700 hover:text-slate-950 px-2.5 py-1.5 rounded-full hover:bg-slate-100 shrink-0 cursor-pointer active:scale-95 transition-all"
+                    className="text-xs font-bold text-[#1D1D1F] hover:text-black px-2.5 py-1.5 rounded-full hover:bg-[#F2F2F7] shrink-0 cursor-pointer active:scale-95 transition-all"
                   >
                     Cancel
                   </button>
@@ -876,14 +1272,29 @@ function MainApp() {
                   categoryCounts={categoryCounts}
                   favoriteCount={favoriteCount}
                   iconsMap={categoryIcons}
-                  activeColor={settings?.categoryActiveColor}
-                  inactiveColor={settings?.categoryInactiveColor}
                 />
               )}
             </div>
-          )}
-        </div>
-      </header>
+          </div>
+        )}
+
+        {/* Desktop Header for Order Tracking View */}
+        {currentView === 'track' && (
+          <header
+            className={`fixed top-0 left-0 right-0 z-40 w-full hidden sm:block transform-gpu transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] bg-white border-b border-slate-100/60 shadow-[0_1px_3px_rgba(15,23,42,0.03)] pt-3 pb-2.5 ${
+              isNavVisible ? 'translate-y-0 pointer-events-auto' : '-translate-y-full pointer-events-none'
+            }`}
+          >
+            <div className="w-full max-w-5xl mx-auto px-6">
+              <Navbar
+                currentView={currentView}
+                setCurrentView={setCurrentView}
+                searchQuery={searchQuery}
+                setSearchQuery={setSearchQuery}
+              />
+            </div>
+          </header>
+        )}
 
       {/* Main View Switcher - Preserves main in DOM for instant 0ms switching */}
       {currentView === 'track' && (
@@ -902,14 +1313,20 @@ function MainApp() {
 
       <main
         style={{ display: currentView === 'home' ? 'block' : 'none' }}
-        className="flex-1 w-full max-w-full overflow-x-clip pt-[calc(max(env(safe-area-inset-top,0.5rem),0.5rem)+5.35rem)] sm:pt-48 pb-32 sm:pb-12"
+        className="flex-1 w-full max-w-full bg-[#FFFFFF] overflow-x-clip pt-14 pb-4 sm:pb-8"
       >
         {/* Product Catalog Section */}
         <div
-          ref={menuSectionRef}
           id="menu-catalog-section"
-          className="w-full max-w-5xl mx-auto px-3 sm:px-6 pt-0 pb-8 box-border"
+          className="w-full max-w-5xl mx-auto px-3 sm:px-6 pt-1 pb-8 box-border"
         >
+          {/* 16:9 Storefront Hero Section (Between Category Pills and Product Cards) */}
+          <StorefrontHeroSection
+            products={products}
+            onSelectProduct={(p) => setSelectedProductForModal(p)}
+            onSelectCategory={setActiveCategory}
+          />
+
           {/* Active Search / Filter Status Banner */}
           {searchQuery && (
             <div className="flex items-center justify-between gap-3 mb-4 bg-white/80 backdrop-blur-xs border border-slate-200/80 px-4 py-2 rounded-2xl shadow-2xs">
@@ -1005,8 +1422,17 @@ function MainApp() {
         </div>
       </main>
 
-      {/* Unified Minimal Footer */}
-      <Footer onGoToAdmin={() => { setCurrentView('admin'); window.scrollTo({ top: 0, behavior: 'instant' }); }} />
+      {/* Unified Minimal Footer (Admin Lock Button visible strictly for authenticated Admins) */}
+      <Footer
+        onGoToAdmin={
+          hasAdminRights
+            ? () => {
+                setCurrentView('admin');
+                window.scrollTo({ top: 0, behavior: 'instant' });
+              }
+            : undefined
+        }
+      />
 
       {/* Subdued Non-Intrusive Offline Status Indicator */}
       <OfflineIndicator />
@@ -1022,7 +1448,6 @@ function MainApp() {
           setIsNavVisible(true);
         }}
       />
-      </div>
 
       {/* Slide-over Cart Drawer */}
       <CartDrawer
@@ -1059,69 +1484,95 @@ function MainApp() {
           onTrackOrder={handleTrackFromSuccess}
         />
       )}
+
+      {/* Full-Screen Customer Profile Page */}
+      <CustomerProfileView
+        isOpen={isProfileAlertOpen}
+        onClose={() => {
+          setIsProfileAlertOpen(false);
+        }}
+        likedCount={favoriteCount}
+        ordersCount={customerOrdersCount}
+        phone={settings?.contactPhone}
+        whatsapp={settings?.contactPhone}
+        onOpenOrders={() => {
+          setIsProfileAlertOpen(false);
+          setCurrentView('track');
+          scrollPageToTop();
+        }}
+        onOpenLikedItems={() => {
+          setIsProfileAlertOpen(false);
+          setActiveCategory('Liked');
+          setCurrentView('home');
+          scrollPageToTop();
+        }}
+        onOpenAdminPanel={
+          hasAdminRights
+            ? () => {
+                setIsProfileAlertOpen(false);
+                setCurrentView('admin');
+                scrollPageToTop();
+              }
+            : undefined
+        }
+      />
+
+      {/* Full-Screen iOS-style Authentication Flow */}
+      <CustomerAuthScreen
+        isOpen={isAuthScreenOpen}
+        onClose={() => setIsAuthScreenOpen(false)}
+        onAuthSuccess={(prof) => {
+          setCustomerProfile(prof);
+          setIsAuthScreenOpen(false);
+          setIsProfileAlertOpen(false);
+          setCurrentView('home');
+          scrollPageToTop();
+        }}
+      />
       </div>
 
-      {/* Admin & Staff Portal View Root (Pre-warmed in memory for 0ms instantaneous switching) */}
-      {(hasVisitedAdmin || currentView === 'admin') && (
+      {/* Admin & Staff Portal View Root (Strictly mounted & accessible only for verified Admin/Staff accounts) */}
+      {hasAdminRights && (hasVisitedAdmin || currentView === 'admin') && (
         <div
           id="admin-portal-view-root"
           className={currentView === 'admin' ? 'min-h-screen w-full' : 'hidden'}
         >
           <PortalErrorBoundary onBackToStore={() => setCurrentView('home')}>
             <ReadLimitProtectionBanner />
-            {authLoading ? (
+            {authLoading && !effectiveStaffSession ? (
               <PortalLoadingFallback />
-            ) : staffSession ? (
-              staffSession.role === 'kitchen' ? (
-                <KitchenDisplayPage
-                  currentChef={staffSession.data}
-                  onLogout={handleStaffLogout}
-                  onBackToStore={() => setCurrentView('home')}
-                />
-              ) : staffSession.role === 'preparing' ? (
-                <PreparingDisplayPage
-                  onBackToAdmin={handleStaffLogout}
-                  onOpenStore={() => setCurrentView('home')}
-                />
-              ) : staffSession.role === 'delivery' ? (
-                <DeliveryAgentPortal
-                  currentAgent={staffSession.data}
-                  onLogout={handleStaffLogout}
-                  onBackToStore={() => setCurrentView('home')}
-                />
-              ) : (
-                <AdminDashboard
-                  products={products}
-                  onUpdateProducts={setProducts}
-                  onBackToStore={() => setCurrentView('home')}
-                  onLogout={handleStaffLogout}
-                />
-              )
-            ) : user ? (
-              <AdminDashboard
-                products={products}
-                onUpdateProducts={setProducts}
-                onBackToStore={() => setCurrentView('home')}
+            ) : effectiveStaffSession?.role === 'kitchen' ? (
+              <KitchenDisplayPage
+                currentChef={effectiveStaffSession.data}
                 onLogout={handleStaffLogout}
+                onBackToStore={() => setCurrentView('home')}
+              />
+            ) : effectiveStaffSession?.role === 'preparing' ? (
+              <PreparingDisplayPage
+                currentStaff={effectiveStaffSession.data}
+                onBackToAdmin={handleStaffLogout}
+                onOpenStore={() => setCurrentView('home')}
+              />
+            ) : effectiveStaffSession?.role === 'delivery' ? (
+              <DeliveryAgentPortal
+                currentAgent={effectiveStaffSession.data}
+                onLogout={handleStaffLogout}
+                onBackToStore={() => setCurrentView('home')}
               />
             ) : (
-              <AdminLogin
+              <AdminDashboard
+                products={products}
+                onUpdateProducts={updateProductsIfChanged}
                 onBackToStore={() => setCurrentView('home')}
-                onStaffLoginSuccess={handleStaffLoginSuccess}
+                onLogout={async () => {
+                  handleStaffLogout();
+                  setCurrentView('home');
+                }}
               />
             )}
           </PortalErrorBoundary>
         </div>
       )}
-
-      {/* Bottom Edge-to-Edge Home Indicator Surface Fill (Eliminates Android bottom "black patti" gap) */}
-      <div
-        aria-hidden="true"
-        className={`fixed bottom-0 left-0 right-0 pointer-events-none z-0 ${
-          currentView === 'admin' ? 'bg-[#0A0A0C]' : 'bg-[#f6f8fb]'
-        }`}
-        style={{ height: 'max(env(safe-area-inset-bottom, 0px), 2px)' }}
-      />
     </>
   );
 }

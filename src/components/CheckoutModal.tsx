@@ -20,11 +20,16 @@ import {
   ShieldCheck,
   Zap,
   Ban,
-  Mail as MailIcon
+  Mail as MailIcon,
+  Home as HomeIcon,
+  Briefcase as BriefcaseIcon,
+  Navigation as NavigationIcon,
+  Star as StarIcon
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
-import { doc, setDoc } from 'firebase/firestore';
-import { db } from '../firebase/config';
+import { doc } from 'firebase/firestore';
+import { db, auth } from '../firebase/config';
+import { guardedSetDoc } from '../services/firestoreWriteGuard';
 import { generateDailyOrderId } from '../utils/orderIdGenerator';
 import { useCart } from '../context/CartContext';
 import { useLocation } from '../context/LocationContext';
@@ -37,6 +42,21 @@ import { isQuotaExhausted, markQuotaExhausted, isFirestoreQuotaError } from '../
 import { WhatsAppOrderDetails } from '../utils/whatsappOrder';
 import { saveCustomerOwnOrder } from '../services/orderArchiveService';
 import { registerCustomerOrderForNotifications } from '../services/customerNotificationService';
+import {
+  validateTenDigitPhone,
+  checkClientOrderRateLimit,
+  recordClientOrderPlacement,
+} from '../utils/securityClient';
+import {
+  CustomerProfileData,
+  getCachedCustomerProfile,
+  fetchCustomerProfile,
+  getRewardRules,
+  calculateProductCoins,
+  calculateUsableCoinsForCart,
+  deductCustomerCoinsOnCheckout,
+} from './customerUserHelper';
+import { GBCoin } from './GBCoin';
 
 interface CheckoutModalProps {
   isOpen: boolean;
@@ -80,8 +100,22 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [quotaModalOpen, setQuotaModalOpen] = useState(false);
   const [pendingWhatsAppData, setPendingWhatsAppData] = useState<WhatsAppOrderDetails | null>(null);
 
+  // Loyalty & Reward Coins State
+  const [loggedInProfile, setLoggedInProfile] = useState<CustomerProfileData | null>(() =>
+    auth.currentUser ? getCachedCustomerProfile() : null
+  );
+  const [redeemCoinsEnabled, setRedeemCoinsEnabled] = useState<boolean>(true);
+
+  const rewardRules = settings?.rewardRules
+    ? { ...getRewardRules(), ...settings.rewardRules }
+    : getRewardRules();
+  const earnedCoinsEstimate = calculateProductCoins(subtotal, rewardRules);
+  const coinCalc = calculateUsableCoinsForCart(subtotal, loggedInProfile, rewardRules);
+  const activeRedeemedCoins =
+    rewardRules.enabled && loggedInProfile && redeemCoinsEnabled ? coinCalc.usableCoins : 0;
+
   const deliveryFee = 0;
-  const grandTotal = subtotal + deliveryFee;
+  const grandTotal = Math.max(0, subtotal + deliveryFee - activeRedeemedCoins);
 
   const isOnlinePaymentEnabled =
     settings?.enableOnlinePayment !== false && Boolean(settings?.upiId?.trim());
@@ -99,6 +133,54 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       setShowUpiQr(false);
       setUpiUnavailableNotice(false);
       setNotes(''); // Strictly reset cooking/delivery note box to empty
+
+      const currentUser = auth.currentUser;
+      if (currentUser) {
+        const cachedProf = getCachedCustomerProfile();
+        if (cachedProf && cachedProf.uid === currentUser.uid) {
+          setLoggedInProfile(cachedProf);
+          const defAddr = Array.isArray(cachedProf.savedAddresses)
+            ? cachedProf.savedAddresses.find((a: any) => a.isDefault) || cachedProf.savedAddresses[0]
+            : null;
+          if (defAddr) {
+            if (defAddr.customerName) setCustomerName(defAddr.customerName);
+            if (defAddr.phone) setPhone(defAddr.phone.replace(/\D/g, '').slice(-10));
+            if (defAddr.address) setAddress(defAddr.address);
+            if (defAddr.email) setCustomerEmail(defAddr.email);
+          } else {
+            if (cachedProf.NAME) setCustomerName(cachedProf.NAME);
+            if (cachedProf.PHONE) setPhone(cachedProf.PHONE.replace(/\D/g, '').slice(-10));
+            if (cachedProf['NEWEST ADDRESS']) setAddress(cachedProf['NEWEST ADDRESS']);
+            if (cachedProf.EMAIL && !cachedProf.EMAIL.endsWith('@swadeep.local')) {
+              setCustomerEmail(cachedProf.EMAIL);
+            }
+          }
+        } else {
+          fetchCustomerProfile(currentUser.uid)
+            .then((prof) => {
+              if (prof) {
+                setLoggedInProfile(prof);
+                const defAddr = Array.isArray(prof.savedAddresses)
+                  ? prof.savedAddresses.find((a: any) => a.isDefault) || prof.savedAddresses[0]
+                  : null;
+                if (defAddr) {
+                  if (defAddr.customerName) setCustomerName((prev) => prev || defAddr.customerName);
+                  if (defAddr.phone) setPhone((prev) => prev || defAddr.phone.replace(/\D/g, '').slice(-10));
+                  if (defAddr.address) setAddress((prev) => prev || defAddr.address);
+                  if (defAddr.email) setCustomerEmail((prev) => prev || defAddr.email);
+                } else {
+                  if (prof.NAME) setCustomerName((prev) => prev || prof.NAME);
+                  if (prof.PHONE) setPhone((prev) => prev || prof.PHONE.replace(/\D/g, '').slice(-10));
+                  if (prof['NEWEST ADDRESS']) setAddress((prev) => prev || prof['NEWEST ADDRESS']);
+                }
+              }
+            })
+            .catch(() => {});
+        }
+      } else {
+        setLoggedInProfile(null);
+      }
+
       try {
         const savedProfileStr = localStorage.getItem('swadeep_customer_profile');
         if (savedProfileStr) {
@@ -142,9 +224,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       errs.customerName = 'Please enter your name';
     }
 
-    const cleanPhone = phone.trim().replace(/\D/g, '');
-    if (!cleanPhone || cleanPhone.length < 10) {
-      errs.phone = 'Enter valid 10-digit number';
+    const phoneValidation = validateTenDigitPhone(phone);
+    if (!phoneValidation.valid) {
+      errs.phone = phoneValidation.error || 'Enter valid 10-digit number';
     }
 
     if (!address.trim() || address.trim().length < 5) {
@@ -226,6 +308,16 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       return;
     }
 
+    // Rule 6: Client-side 5 orders per 10 minutes per device anti-spam check
+    const rateCheck = checkClientOrderRateLimit();
+    if (!rateCheck.allowed) {
+      triggerHaptic('error');
+      setServerError(
+        `Security limit reached: Maximum 5 orders allowed within 10 minutes on this device. Please try again in ${rateCheck.waitMinutes} min.`
+      );
+      return;
+    }
+
     triggerHaptic('heavy');
     setIsSubmitting(true);
     setServerError(null);
@@ -237,11 +329,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     } catch {
       generatedOrderId = String(Math.floor(10000 + Math.random() * 90000));
     }
-    const cleanPhone = phone.trim().replace(/\D/g, '');
-    const cleanName = customerName.trim();
-    const cleanAddress = address.trim();
-    const cleanEmail = customerEmail.trim();
-    const cleanNotes = notes.trim();
+    const cleanPhone = phone.trim().replace(/\D/g, '').slice(0, 10);
+    const cleanName = customerName.trim().slice(0, 80);
+    const cleanAddress = address.trim().slice(0, 300);
+    const cleanEmail = customerEmail.trim().slice(0, 120);
+    const cleanNotes = notes.trim().slice(0, 250);
 
     // Auto-save ONLY permanent identity details (Name, Phone, Address, Email) for future checkout.
     // Cooking/delivery note is per-order only and is excluded so the note box stays completely fresh and empty.
@@ -322,6 +414,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
     const orderPayload = {
       orderId: generatedOrderId,
+      customerUid: loggedInProfile?.uid || undefined,
       customerName: cleanName,
       phone: cleanPhone,
       customerEmail: cleanEmail || undefined,
@@ -332,23 +425,30 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       items: orderItems,
       subtotal,
       deliveryFee: 0,
+      pointsRedeemed: activeRedeemedCoins > 0 ? activeRedeemedCoins : 0,
+      pointsEarnedEstimate: earnedCoinsEstimate > 0 ? earnedCoinsEstimate : 0,
+      pointsCredited: false,
       totalAmount: grandTotal,
       status: 'pending' as const,
       customerLocation: userLocation || null,
       createdAt: new Date().toISOString(),
     };
 
-    // Record email into directory and send notification email if enabled by admin
-    if (cleanEmail) {
-      recordCustomerEmail({
-        name: cleanName,
-        email: cleanEmail,
-        phone: cleanPhone,
-        orderId: generatedOrderId,
-      });
-      if (settings?.emailEventToggles?.notifyOrderPlaced === true) {
-        sendOrderStatusEmail(orderPayload as any, 'pending', settings);
-      }
+    // Record Guest User profile (keyed by 10-digit phone, storing latest name, email & address)
+    try {
+      Promise.resolve(
+        recordCustomerEmail({
+          name: cleanName,
+          email: cleanEmail,
+          phone: cleanPhone,
+          address: cleanAddress,
+          orderId: generatedOrderId,
+        })
+      ).catch(() => {});
+    } catch {}
+
+    if (cleanEmail && settings?.emailEventToggles?.notifyOrderPlaced === true) {
+      sendOrderStatusEmail(orderPayload as any, 'pending', settings);
     }
 
     const sanitizedOrderPayload = JSON.parse(JSON.stringify(orderPayload));
@@ -357,6 +457,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     const fullRecentOrder = {
       id: generatedOrderId,
       orderId: generatedOrderId,
+      customerUid: loggedInProfile?.uid || undefined,
       phone: cleanPhone,
       customerName: cleanName,
       address: cleanAddress,
@@ -365,12 +466,52 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       totalAmount: grandTotal,
       subtotal,
       deliveryFee: 0,
+      pointsRedeemed: activeRedeemedCoins > 0 ? activeRedeemedCoins : 0,
+      pointsEarnedEstimate: earnedCoinsEstimate > 0 ? earnedCoinsEstimate : 0,
       paymentMethod: chosenPaymentMethod,
       paymentStatus: 'unpaid',
       status: 'pending',
       items: orderItems,
       itemCount: items.reduce((s, i) => s + i.quantity, 0),
     };
+
+    // Sync to backend Express server first and verify rate limit / phone / price rules
+    try {
+      const apiRes = await fetch('/api/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...sanitizedOrderPayload,
+          id: generatedOrderId,
+        }),
+      });
+      if (apiRes.status === 429 || apiRes.status === 400) {
+        const errData = await apiRes.json().catch(() => ({}));
+        setIsSubmitting(false);
+        triggerHaptic('error');
+        setServerError(
+          errData?.error || 'Order rejected by security policy (check phone number or 5-orders/10-min rate limit).'
+        );
+        return;
+      }
+    } catch {
+      // Offline fallback allowed if client rate limit & phone validation passed
+    }
+
+    recordClientOrderPlacement();
+
+    // Deduct redeemed loyalty coins from logged-in user's wallet (allowed by anti-spoofing rules)
+    if (loggedInProfile?.uid && activeRedeemedCoins > 0) {
+      deductCustomerCoinsOnCheckout({
+        uid: loggedInProfile.uid,
+        redeemCoins: activeRedeemedCoins,
+        orderId: generatedOrderId,
+      })
+        .then((updatedProf) => {
+          if (updatedProf) setLoggedInProfile(updatedProf);
+        })
+        .catch(() => {});
+    }
 
     try {
       saveCustomerOwnOrder(fullRecentOrder);
@@ -379,22 +520,10 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       console.warn('LocalStorage recent orders error:', e);
     }
 
-    // Sync to backend Express server immediately
-    try {
-      fetch('/api/orders', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...sanitizedOrderPayload,
-          id: generatedOrderId,
-        }),
-      }).catch(() => {});
-    } catch {}
-
     try {
       const orderRef = doc(db, 'orders', generatedOrderId);
-      // Persist to Firestore
-      setDoc(orderRef, sanitizedOrderPayload).catch((err) => {
+      // Persist to Firestore via Write Guard
+      guardedSetDoc(orderRef, sanitizedOrderPayload, undefined, 'checkout.placeOrder').catch((err) => {
         console.warn('Firestore background order sync notice:', err);
         if (isFirestoreQuotaError(err)) {
           markQuotaExhausted();
@@ -407,6 +536,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       const confirmedOrderData: Order = {
         id: generatedOrderId,
         orderId: generatedOrderId,
+        customerUid: loggedInProfile?.uid || undefined,
         customerName: cleanName,
         phone: cleanPhone,
         customerEmail: cleanEmail || undefined,
@@ -417,6 +547,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         items: orderItems,
         subtotal,
         deliveryFee: 0,
+        pointsRedeemed: activeRedeemedCoins > 0 ? activeRedeemedCoins : 0,
+        pointsEarnedEstimate: earnedCoinsEstimate > 0 ? earnedCoinsEstimate : 0,
         totalAmount: grandTotal,
         status: 'pending',
         customerLocation: userLocation || undefined,
@@ -450,6 +582,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       const fallbackOrderData: Order = {
         id: generatedOrderId,
         orderId: generatedOrderId,
+        customerUid: loggedInProfile?.uid || undefined,
         customerName: cleanName,
         phone: cleanPhone,
         customerEmail: cleanEmail || undefined,
@@ -460,6 +593,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         items: orderItems,
         subtotal,
         deliveryFee: 0,
+        pointsRedeemed: activeRedeemedCoins > 0 ? activeRedeemedCoins : 0,
+        pointsEarnedEstimate: earnedCoinsEstimate > 0 ? earnedCoinsEstimate : 0,
         totalAmount: grandTotal,
         status: 'pending',
         customerLocation: userLocation || undefined,
@@ -502,101 +637,92 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#f8fafc] flex flex-col overflow-hidden select-none"
+      className="fixed inset-0 z-50 bg-[#FFFFFF] flex flex-col overflow-hidden select-none"
       id="checkout-fullscreen-view"
     >
-      {/* Full Screen Dedicated View on Mobile & Desktop - Zero popup lag, Zero backdrop stutter */}
+      {/* Container - Native iOS Mobile Presentation max-w-xl */}
       <div
-        className="relative bg-[#f8fafc] w-full h-full max-w-2xl mx-auto flex flex-col overflow-hidden sm:border-x sm:border-slate-200/80 sm:shadow-sm"
+        className="relative bg-[#FFFFFF] w-full h-full max-w-xl mx-auto flex flex-col overflow-hidden sm:border-x sm:border-black/[0.06] sm:shadow-xl"
         onClick={(e) => e.stopPropagation()}
         id="checkout-modal"
       >
-        {/* Header */}
-        <header className="px-4 py-3 sm:px-6 sm:py-4 flex items-center justify-between bg-white border-b border-slate-200/80 shrink-0 z-20">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={handleCloseNavigation}
-              className="w-11 h-11 rounded-full bg-slate-100 hover:bg-slate-200 active:bg-slate-200 text-slate-800 border border-slate-200/80 flex items-center justify-center transition-transform active:scale-90 cursor-pointer shadow-2xs touch-manipulation"
-              aria-label="Back to Cart"
-              id="checkout-back-btn"
-            >
-              <ArrowLeftIcon className="w-5 h-5 stroke-[2.5]" />
-            </button>
-
-            <div>
-              <h2 className="font-heading font-black text-lg sm:text-xl text-slate-900 tracking-tight leading-none flex items-center gap-2">
-                <span>Order Confirmation</span>
-                <span className="text-[11px] font-extrabold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200/80">
-                  {items.reduce((s, i) => s + i.quantity, 0)} Items
-                </span>
-              </h2>
-              <p className="text-[11px] text-slate-500 font-medium mt-0.5">
-                Delivery details & payment
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={handleCloseNavigation}
-            className="hidden sm:flex w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 items-center justify-center transition-transform active:scale-90 border border-slate-200/80 cursor-pointer shadow-2xs"
-            aria-label="Close modal"
-          >
-            <XIcon className="w-4.5 h-4.5 stroke-[2.2]" />
-          </button>
-        </header>
-
-        {/* Form Body with Smooth Native Scroll */}
-        <form onSubmit={handleSubmitOrder} className="modal-scroll-container flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 select-text pb-32 sm:pb-36">
+        {/* Form Body with Profile-Style Unified Top Delivery Card */}
+        <form onSubmit={handleSubmitOrder} className="modal-scroll-container flex-1 overflow-y-auto px-3.5 pt-[max(env(safe-area-inset-top,0.75rem),0.75rem)] sm:px-5 space-y-4 select-text pb-28 sm:pb-32">
           {serverError && (
-            <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-2xl flex items-center gap-2">
-              <AlertCircleIcon className="w-4 h-4 shrink-0" />
-              <span>{serverError}</span>
+            <div className="p-3.5 bg-red-50 border border-red-200/90 text-red-700 text-xs rounded-2xl flex items-center gap-2.5 shadow-2xs">
+              <AlertCircleIcon className="w-4 h-4 shrink-0 text-red-600" />
+              <span className="font-medium leading-relaxed">{serverError}</span>
             </div>
           )}
 
-          {/* SECTION 1: Delivery Details */}
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between px-1">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                Delivery Details
-              </span>
-              <span className="text-[10px] text-slate-400 font-medium flex items-center gap-1">
-                <ShieldCheck className="w-3 h-3 text-emerald-600" /> Fast & Verified
-              </span>
+          {/* SECTION 1: Expanded Top Delivery Details Card (Profile View Design Language — No Banner, No Avatar) */}
+          <div className="bg-[#FFFFFF] rounded-[28px] p-3.5 sm:p-4 shadow-[0_8px_30px_rgba(0,0,0,0.04)] border border-[#E5E7EB]/80 space-y-3">
+            {/* Top Bar Inside Card: Left = ← Back Button, Right = Horizontally Scrollable Saved Address Pills (No Default Star/Text, No Item Badge) */}
+            <div className="flex items-center justify-between gap-2.5 pt-0.5">
+              <button
+                type="button"
+                onClick={handleCloseNavigation}
+                className="bg-[#F2F2F7] hover:bg-[#E5E5EA] text-[#111827] font-bold text-[12px] px-3.5 py-1.5 rounded-full flex items-center gap-1 active:scale-95 transition-all cursor-pointer shrink-0 touch-manipulation"
+                aria-label="Back to Cart"
+                id="checkout-back-btn"
+              >
+                <span>← Back</span>
+              </button>
+
+              {loggedInProfile && Array.isArray(loggedInProfile.savedAddresses) && loggedInProfile.savedAddresses.length > 0 && (
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 ml-auto min-w-0">
+                  {loggedInProfile.savedAddresses.map((addr) => {
+                    const isCurrent = address === addr.address && phone === addr.phone.replace(/\D/g, '').slice(-10);
+                    const normLabel = (addr.label || 'Home').trim().toLowerCase();
+                    const AddrSvgIcon =
+                      normLabel === 'work' || normLabel === 'office'
+                        ? BriefcaseIcon
+                        : normLabel === 'other'
+                        ? NavigationIcon
+                        : HomeIcon;
+                    const activeColorClass =
+                      normLabel === 'work' || normLabel === 'office'
+                        ? 'bg-[#F5F3FF] text-[#6D28D9] border-[#C4B5FD] shadow-2xs'
+                        : normLabel === 'other'
+                        ? 'bg-[#F0FDFA] text-[#0D9488] border-[#99F6E4] shadow-2xs'
+                        : 'bg-[#EFF6FF] text-[#2563EB] border-[#93C5FD] shadow-2xs';
+
+                    return (
+                      <button
+                        key={addr.id}
+                        type="button"
+                        onClick={() => {
+                          triggerHaptic('selection');
+                          if (addr.phone) setPhone(addr.phone.replace(/\D/g, '').slice(-10));
+                          if (addr.customerName) setCustomerName(addr.customerName);
+                          if (addr.address) setAddress(addr.address);
+                          if (addr.email) setCustomerEmail(addr.email);
+                          if (addr.notes) setNotes(addr.notes);
+                          setErrors({});
+                        }}
+                        className={`px-3 py-1.5 rounded-full text-[11.5px] font-bold shrink-0 cursor-pointer active:scale-95 transition-all flex items-center gap-1.5 border ${
+                          isCurrent
+                            ? activeColorClass
+                            : 'bg-[#F8F9FA] hover:bg-[#F2F2F7] text-[#111827] border-[#E5E7EB]'
+                        }`}
+                      >
+                        <AddrSvgIcon className="w-3.5 h-3.5 stroke-[2.2] shrink-0" />
+                        <span>{addr.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
-            {/* Grid for Name & Phone */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {/* Name Field */}
-              <div>
-                <div className="relative flex items-center">
-                  <UserIcon className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={customerName}
-                    onFocus={() => triggerHaptic('selection')}
-                    onChange={(e) => {
-                      setCustomerName(e.target.value);
-                      if (errors.customerName) setErrors((prev) => ({ ...prev, customerName: '' }));
-                    }}
-                    placeholder="Full Name *"
-                    className={`w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border rounded-2xl text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900 transition-colors ${
-                      errors.customerName ? 'border-red-400 bg-red-50/30 ring-1 ring-red-400' : 'border-slate-200 hover:border-slate-300'
-                    }`}
-                    id="checkout-name-input"
-                  />
+            {/* Inset Grouped Address Fields Inside Unified Card */}
+            <div className="bg-[#FFFFFF] rounded-[20px] border border-[#E5E7EB]/90 overflow-hidden divide-y divide-slate-200/60">
+              {/* Row 1: Phone Number */}
+              <div className="px-3.5 py-2.5 flex items-center gap-3 transition-colors focus-within:bg-white">
+                <div className="w-8 h-8 rounded-[10px] bg-white border border-[#E5E7EB]/80 text-slate-600 flex items-center justify-center shrink-0">
+                  <PhoneIcon className="w-4 h-4 text-slate-600" />
                 </div>
-                {errors.customerName && (
-                  <p className="text-[10px] text-red-500 font-medium mt-1 pl-1">{errors.customerName}</p>
-                )}
-              </div>
-
-              {/* Phone Field */}
-              <div>
-                <div className="relative flex items-center">
-                  <PhoneIcon className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none" />
+                <div className="flex-1 min-w-0">
                   <input
                     type="tel"
                     value={phone}
@@ -606,143 +732,276 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                       setPhone(val);
                       if (errors.phone) setErrors((prev) => ({ ...prev, phone: '' }));
                     }}
-                    placeholder="10-digit Mobile *"
+                    placeholder="10-digit Mobile Number *"
                     maxLength={10}
-                    className={`w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border rounded-2xl text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900 transition-colors ${
-                      errors.phone ? 'border-red-400 bg-red-50/30 ring-1 ring-red-400' : 'border-slate-200 hover:border-slate-300'
-                    }`}
+                    className="w-full bg-transparent text-[13.5px] font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none"
                     id="checkout-phone-input"
                   />
+                  {errors.phone && (
+                    <p className="text-[10px] text-red-500 font-semibold mt-0.5">{errors.phone}</p>
+                  )}
                 </div>
-                {errors.phone && (
-                  <p className="text-[10px] text-red-500 font-medium mt-1 pl-1">{errors.phone}</p>
+              </div>
+
+              {/* Row 2: Full Name */}
+              <div className="px-3.5 py-2.5 flex items-center gap-3 transition-colors focus-within:bg-white">
+                <div className="w-8 h-8 rounded-[10px] bg-white border border-[#E5E7EB]/80 text-slate-600 flex items-center justify-center shrink-0">
+                  <UserIcon className="w-4 h-4 text-slate-600" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <input
+                    type="text"
+                    maxLength={80}
+                    value={customerName}
+                    onFocus={() => triggerHaptic('selection')}
+                    onChange={(e) => {
+                      setCustomerName(e.target.value.slice(0, 80));
+                      if (errors.customerName) setErrors((prev) => ({ ...prev, customerName: '' }));
+                    }}
+                    placeholder="Full Name *"
+                    className="w-full bg-transparent text-[13.5px] font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                    id="checkout-name-input"
+                  />
+                  {errors.customerName && (
+                    <p className="text-[10px] text-red-500 font-semibold mt-0.5">{errors.customerName}</p>
+                  )}
+                </div>
+              </div>
+
+              {/* Row 3: Address */}
+              <div className="px-3.5 py-2.5 flex items-start gap-3 transition-colors focus-within:bg-white">
+                <div className="w-8 h-8 rounded-[10px] bg-white border border-[#E5E7EB]/80 text-slate-600 flex items-center justify-center shrink-0 mt-0.5">
+                  <MapPinIcon className="w-4 h-4 text-slate-600" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <textarea
+                    maxLength={300}
+                    value={address}
+                    onFocus={() => triggerHaptic('selection')}
+                    onChange={(e) => {
+                      setAddress(e.target.value.slice(0, 300));
+                      if (errors.address) setErrors((prev) => ({ ...prev, address: '' }));
+                    }}
+                    placeholder="Complete Delivery Address (House No, Flat, Street, Landmark) *"
+                    rows={2}
+                    className="w-full bg-transparent text-[13.5px] font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none resize-none leading-snug"
+                    id="checkout-address-input"
+                  />
+                  {errors.address && (
+                    <p className="text-[10px] text-red-500 font-semibold mt-0.5">{errors.address}</p>
+                  )}
+                </div>
+              </div>
+
+              {/* Row 4: Email */}
+              <div className="px-3.5 py-2.5 flex items-center gap-3 transition-colors focus-within:bg-white">
+                <div className="w-8 h-8 rounded-[10px] bg-white border border-[#E5E7EB]/80 text-slate-600 flex items-center justify-center shrink-0">
+                  <MailIcon className="w-4 h-4 text-slate-600" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <input
+                    type="email"
+                    maxLength={120}
+                    value={customerEmail}
+                    onFocus={() => triggerHaptic('selection')}
+                    onChange={(e) => {
+                      setCustomerEmail(e.target.value.slice(0, 120));
+                      if (errors.customerEmail) setErrors((prev) => ({ ...prev, customerEmail: '' }));
+                    }}
+                    placeholder={settings?.isEmailMandatory ? "Email for order receipt & tracking *" : "Email for order receipt (optional)"}
+                    className="w-full bg-transparent text-[13.5px] font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                    id="checkout-email-input"
+                  />
+                  {errors.customerEmail && (
+                    <p className="text-[10px] text-red-500 font-semibold mt-0.5">{errors.customerEmail}</p>
+                  )}
+                </div>
+              </div>
+
+              {/* Row 5: Cooking / Delivery Note */}
+              <div className="px-3.5 py-2.5 flex items-center gap-3 transition-colors focus-within:bg-white">
+                <div className="w-8 h-8 rounded-[10px] bg-white border border-[#E5E7EB]/80 text-slate-600 flex items-center justify-center shrink-0">
+                  <MessageSquareIcon className="w-4 h-4 text-slate-600" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <input
+                    type="text"
+                    maxLength={250}
+                    value={notes}
+                    onFocus={() => triggerHaptic('selection')}
+                    onChange={(e) => setNotes(e.target.value.slice(0, 250))}
+                    placeholder="Cooking or delivery note (optional)"
+                    className="w-full bg-transparent text-[13.5px] font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                    id="checkout-notes-input"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Quick Note Pills Inside Same Card */}
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pt-0.5 pb-0.5">
+              {QUICK_NOTES.map((qNote) => (
+                <button
+                  key={qNote}
+                  type="button"
+                  onClick={() => handleAddQuickNote(qNote)}
+                  className="text-[12px] font-semibold whitespace-nowrap px-3.5 py-1.5 rounded-full bg-[#F8F9FA] hover:bg-[#F2F2F7] active:scale-95 text-slate-800 border border-[#E5E7EB] transition-all cursor-pointer shrink-0 inline-flex items-center"
+                >
+                  + {qNote}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Delivery ETA Inset Pill */}
+          <div className="flex items-center justify-between bg-white px-4 py-2.5 rounded-[16px] border border-black/[0.05] shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
+            <span className="flex items-center gap-2 text-slate-600 font-medium text-[12.5px]">
+              <ClockIcon className="w-4 h-4 text-emerald-600" />
+              <span>Estimated Delivery</span>
+            </span>
+            <span className="font-bold text-slate-900 text-[13px] bg-slate-100 px-2.5 py-0.5 rounded-full">
+              20–30 mins
+            </span>
+          </div>
+
+          {/* LOYALTY & REWARD COINS (Apple Wallet Card Experience) */}
+          {rewardRules.enabled && (
+            <div className="rounded-[20px] bg-gradient-to-br from-amber-500/[0.08] via-amber-500/[0.03] to-white border border-amber-500/20 p-4 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-3">
+              {loggedInProfile ? (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-9 h-9 rounded-full bg-amber-500/15 border border-amber-500/30 flex items-center justify-center p-1.5 shrink-0 shadow-2xs">
+                        <GBCoin className="w-full h-full object-contain" />
+                      </div>
+                      <span className="text-[14px] font-bold text-slate-900 tracking-tight whitespace-nowrap">
+                        {coinCalc.spendableCoins} GB Coins
+                      </span>
+                    </div>
+
+                    {earnedCoinsEstimate > 0 && (
+                      <span className="text-[11.5px] font-bold text-emerald-700 bg-emerald-500/10 px-2.5 py-1 rounded-full border border-emerald-500/20 shrink-0 whitespace-nowrap inline-flex items-center gap-1.5">
+                        <GBCoin className="w-3.5 h-3.5 object-contain inline-block" />
+                        <span>+Earn {earnedCoinsEstimate} Coins</span>
+                      </span>
+                    )}
+                  </div>
+
+                  {coinCalc.spendableCoins > 0 && (
+                    <>
+                      {coinCalc.canRedeem && coinCalc.usableCoins > 0 ? (
+                        <div
+                          onClick={() => {
+                            triggerHaptic('selection');
+                            setRedeemCoinsEnabled(!redeemCoinsEnabled);
+                          }}
+                          className="flex items-center justify-between p-3 rounded-[14px] bg-white border border-amber-200/80 cursor-pointer shadow-2xs hover:bg-amber-50/30 transition-all select-none"
+                        >
+                          <div className="space-y-0.5">
+                            <span className="text-[12.5px] font-bold text-slate-900 flex items-center gap-1.5">
+                              <GBCoin className="w-4 h-4 object-contain" />
+                              <span>Redeem {coinCalc.usableCoins} GB Coins</span>
+                            </span>
+                            <span className="text-[11px] text-emerald-700 font-semibold block">
+                              Instant ₹{coinCalc.usableCoins} discount on this order
+                            </span>
+                          </div>
+
+                          {/* Native iOS Switch Toggle */}
+                          <div
+                            className={`w-12 h-7 rounded-full transition-colors relative flex items-center p-0.5 shrink-0 ${
+                              redeemCoinsEnabled ? 'bg-emerald-600' : 'bg-slate-200'
+                            }`}
+                          >
+                            <div
+                              className={`w-6 h-6 rounded-full bg-white shadow-md transform transition-transform ${
+                                redeemCoinsEnabled ? 'translate-x-5' : 'translate-x-0'
+                              }`}
+                            />
+                          </div>
+                        </div>
+                      ) : coinCalc.amountNeededForMinOrder > 0 ? (
+                        <div className="p-3 rounded-[14px] bg-white/90 border border-amber-200/70 text-[11.5px] font-medium text-amber-900 flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1 flex-wrap">
+                            <span>Add <strong>₹{coinCalc.amountNeededForMinOrder}</strong> more to unlock your</span>
+                            <span className="inline-flex items-center gap-0.5 font-bold">
+                              <GBCoin className="w-4 h-4 object-contain" />
+                              <span>{coinCalc.spendableCoins} GB Coins!</span>
+                            </span>
+                          </span>
+                          <span className="text-[10px] font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-full shrink-0">
+                            Min ₹{rewardRules.minOrderForRedeem}
+                          </span>
+                        </div>
+                      ) : null}
+                    </>
+                  )}
+                </>
+              ) : (
+                /* Guest User Clean Conversion Card */
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-full bg-amber-500/15 border border-amber-500/30 flex items-center justify-center p-1.5 shrink-0 shadow-2xs">
+                    <GBCoin className="w-full h-full object-contain" />
+                  </div>
+                  <div className="text-[12px] leading-snug text-slate-700">
+                    You will earn <strong className="text-amber-900 font-bold">+{earnedCoinsEstimate} GB Coins (₹{earnedCoinsEstimate})</strong> on this order. Login anytime with your phone to claim coins + get <strong className="text-amber-900 font-bold">{rewardRules.welcomeBonusCoins} Welcome GB Coins</strong>!
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* SECTION 2: Bill Summary (iOS Receipt Card) */}
+          <div className="space-y-1.5">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 px-2">
+              Bill Summary
+            </span>
+
+            <div className="bg-white rounded-[20px] p-4 border border-black/[0.05] shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-2.5">
+              <div className="space-y-2 text-[13px] text-slate-600">
+                <div className="flex justify-between items-center">
+                  <span className="font-normal text-slate-600">Items Subtotal</span>
+                  <span className="font-medium text-slate-900">₹{subtotal}</span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="font-normal text-slate-600 flex items-center gap-1">
+                    Delivery Fee <span className="text-[11px] text-slate-400">(0–{settings?.freeDeliveryRadiusKm ?? 5} km)</span>
+                  </span>
+                  <span className="text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded-full text-[10.5px] border border-emerald-200/70">
+                    FREE
+                  </span>
+                </div>
+                {activeRedeemedCoins > 0 && (
+                  <div className="flex justify-between items-center text-emerald-700 font-semibold">
+                    <span className="flex items-center gap-1.5">
+                      <GBCoin className="w-5 h-5 object-contain inline-block" />
+                      <span>GB Coins Discount</span>
+                    </span>
+                    <span>-₹{activeRedeemedCoins}</span>
+                  </div>
                 )}
               </div>
-            </div>
 
-            {/* Address Field */}
-            <div>
-              <div className="relative">
-                <MapPinIcon className="w-4 h-4 text-slate-400 absolute left-3.5 top-3 pointer-events-none" />
-                <textarea
-                  value={address}
-                  onFocus={() => triggerHaptic('selection')}
-                  onChange={(e) => {
-                    setAddress(e.target.value);
-                    if (errors.address) setErrors((prev) => ({ ...prev, address: '' }));
-                  }}
-                  placeholder="Complete Delivery Address (House No, Flat/Street, Landmark) *"
-                  rows={2}
-                  className={`w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border rounded-2xl text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900 transition-colors resize-none leading-relaxed ${
-                    errors.address ? 'border-red-400 bg-red-50/30 ring-1 ring-red-400' : 'border-slate-200 hover:border-slate-300'
-                  }`}
-                  id="checkout-address-input"
-                />
-              </div>
-              {errors.address && (
-                <p className="text-[10px] text-red-500 font-medium mt-1 pl-1">{errors.address}</p>
-              )}
-            </div>
-
-            {/* Email Field with fadeout placeholder text "Email for order status" */}
-            <div>
-              <div className="relative flex items-center">
-                <MailIcon className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none" />
-                <input
-                  type="email"
-                  value={customerEmail}
-                  onFocus={() => triggerHaptic('selection')}
-                  onChange={(e) => {
-                    setCustomerEmail(e.target.value);
-                    if (errors.customerEmail) setErrors((prev) => ({ ...prev, customerEmail: '' }));
-                  }}
-                  placeholder={settings?.isEmailMandatory ? "Email for order status *" : "Email for order status"}
-                  className={`w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border rounded-2xl text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900 transition-colors ${
-                    errors.customerEmail ? 'border-red-400 bg-red-50/30 ring-1 ring-red-400' : 'border-slate-200 hover:border-slate-300'
-                  }`}
-                  id="checkout-email-input"
-                />
-              </div>
-              {errors.customerEmail && (
-                <p className="text-[10px] text-red-500 font-medium mt-1 pl-1">{errors.customerEmail}</p>
-              )}
-            </div>
-
-            {/* Notes Field & Horizontal Quick Chips */}
-            <div className="space-y-1.5">
-              <div className="relative flex items-center">
-                <MessageSquareIcon className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none" />
-                <input
-                  type="text"
-                  value={notes}
-                  onFocus={() => triggerHaptic('selection')}
-                  onChange={(e) => setNotes(e.target.value)}
-                  placeholder="Cooking / delivery note (optional)"
-                  className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 hover:border-slate-300 rounded-2xl text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900 transition-colors"
-                  id="checkout-notes-input"
-                />
-              </div>
-
-              {/* Horizontal Scrollable Quick Chips */}
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
-                {QUICK_NOTES.map((qNote) => (
-                  <button
-                    key={qNote}
-                    type="button"
-                    onClick={() => handleAddQuickNote(qNote)}
-                    className="text-[10px] font-semibold whitespace-nowrap px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 border border-slate-200/80 transition-colors cursor-pointer shrink-0"
-                  >
-                    + {qNote}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* Delivery ETA Pill */}
-          <div className="flex items-center justify-between bg-slate-50 px-3.5 py-2 rounded-2xl border border-slate-200/70 text-xs">
-            <span className="flex items-center gap-1.5 text-slate-600 font-medium text-[11px]">
-              <ClockIcon className="w-3.5 h-3.5 text-slate-400" /> Estimated delivery time:
-            </span>
-            <span className="font-bold text-slate-900 font-mono text-xs">20–30 mins</span>
-          </div>
-
-          {/* SECTION 2: Bill Summary */}
-          <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/70 space-y-2">
-            <div className="space-y-1.5 text-xs text-slate-600">
-              <div className="flex justify-between items-center">
-                <span>Items Subtotal</span>
-                <span className="font-amount font-semibold text-slate-900">₹{subtotal}</span>
-              </div>
-              <div className="flex justify-between items-center">
-                <span className="flex items-center gap-1">
-                  Delivery Fee <span className="text-[10px] text-slate-400">(0–5 km)</span>
+              <div className="flex items-center justify-between border-t border-slate-100 pt-3">
+                <span className="text-[13px] font-bold text-slate-900">
+                  To Pay
                 </span>
-                <span className="text-emerald-700 font-bold bg-emerald-100/90 px-2 py-0.5 rounded-full text-[10px] border border-emerald-200">
-                  FREE
+                <span className="font-heading font-black text-xl text-slate-950">
+                  ₹{grandTotal}
                 </span>
               </div>
             </div>
-
-            <div className="flex items-center justify-between border-t border-slate-200/80 pt-2">
-              <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                To Pay
-              </span>
-              <span className="font-heading font-black text-xl text-slate-950">
-                ₹{grandTotal}
-              </span>
-            </div>
           </div>
 
-          {/* SECTION 3: Payment Method Selection (Default: None selected) */}
-          <div ref={paymentSectionRef} className="space-y-2 scroll-mt-24" id="checkout-payment-selection-section">
-            <div className="flex items-center justify-between px-1">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+          {/* SECTION 3: Payment Method (iOS Inset Selector - Clean & Premium) */}
+          <div ref={paymentSectionRef} className="space-y-1.5 scroll-mt-24" id="checkout-payment-selection-section">
+            <div className="flex items-center justify-between px-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 flex items-center gap-1">
                 <span>Payment Method</span>
                 <span className="text-red-500 font-bold">*</span>
               </span>
               {!paymentMethod ? (
-                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border transition-all ${
+                <span className={`text-[10.5px] font-semibold px-2 py-0.5 rounded-full border transition-all ${
                   paymentErrorGlow 
                     ? 'text-red-700 bg-red-50 border-red-300' 
                     : 'text-amber-700 bg-amber-50 border-amber-200'
@@ -750,14 +1009,14 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   Select 1 option
                 </span>
               ) : (
-                <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200 flex items-center gap-1">
+                <span className="text-[10.5px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200 flex items-center gap-1">
                   <CheckIcon className="w-2.5 h-2.5 stroke-[3]" /> Selected
                 </span>
               )}
             </div>
 
-            {/* Payment Option Cards */}
-            <div className="grid grid-cols-1 gap-2">
+            {/* Inset Grouped Payment Options */}
+            <div className="bg-white rounded-[20px] shadow-[0_1px_3px_rgba(0,0,0,0.03)] border border-black/[0.05] overflow-hidden divide-y divide-slate-100">
               {/* Option 1: Pay on Delivery */}
               <div
                 onClick={() => {
@@ -767,36 +1026,40 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   setUpiUnavailableNotice(false);
                   if (errors.paymentMethod) setErrors((prev) => ({ ...prev, paymentMethod: '' }));
                 }}
-                className={`py-3 px-3.5 rounded-2xl border transition-all cursor-pointer flex items-center justify-between select-none ${
+                className={`p-3.5 flex items-center justify-between cursor-pointer transition-colors select-none ${
                   paymentMethod === 'cod'
-                    ? 'border-slate-900 bg-slate-900/[0.04] ring-1.5 ring-slate-900 shadow-2xs'
-                    : paymentErrorGlow && !paymentMethod
-                    ? 'border-red-400 bg-red-50/15'
-                    : 'border-slate-200/90 bg-white hover:bg-slate-50/80'
+                    ? 'bg-slate-50/80'
+                    : 'hover:bg-slate-50/50'
                 }`}
                 id="payment-method-cod-btn"
               >
                 <div className="flex items-center gap-3">
+                  {/* Clean Tinted Icon Wrapper - Never Solid Black */}
                   <div
-                    className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors ${
+                    className={`w-10 h-10 rounded-[14px] flex items-center justify-center transition-all ${
                       paymentMethod === 'cod'
-                        ? 'bg-slate-900 text-white'
-                        : 'bg-slate-100 text-slate-700'
+                        ? 'bg-emerald-50 text-emerald-600 border border-emerald-200/90 shadow-2xs'
+                        : 'bg-slate-100/80 text-slate-600 border border-slate-200/50'
                     }`}
                   >
-                    <BanknoteIcon className="w-4.5 h-4.5" />
+                    <BanknoteIcon className="w-5 h-5 stroke-[1.8]" />
                   </div>
-                  <span className="text-xs font-bold text-slate-900">Pay on Delivery</span>
+                  <div>
+                    <span className="text-[14px] font-bold text-slate-900 block leading-tight">
+                      Pay on Delivery
+                    </span>
+                  </div>
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100/90 px-2.5 py-0.5 rounded-full border border-emerald-200/80">
+                <div className="flex items-center gap-2.5">
+                  <span className="text-[10px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200/80">
                     CASH / UPI
                   </span>
+                  {/* iOS Radio */}
                   <div
-                    className={`w-4.5 h-4.5 rounded-full border flex items-center justify-center transition-all ${
+                    className={`w-5 h-5 rounded-full border flex items-center justify-center transition-all ${
                       paymentMethod === 'cod'
-                        ? 'border-slate-900 bg-slate-900 text-white'
+                        ? 'border-emerald-600 bg-emerald-600 text-white shadow-2xs'
                         : 'border-slate-300 bg-white'
                     }`}
                   >
@@ -805,54 +1068,52 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 </div>
               </div>
 
-              {/* Option 2: Pay Online / UPI Option */}
+              {/* Option 2: Pay Online / UPI */}
               <div
                 onClick={handleSelectUpiOption}
-                className={`py-3 px-3.5 rounded-2xl border transition-all select-none space-y-2.5 ${
-                  !isOnlinePaymentEnabled
-                    ? paymentErrorGlow && !paymentMethod
-                      ? 'border-red-400/80 bg-slate-50/60 cursor-pointer'
-                      : 'border-slate-200/80 bg-slate-50/60 cursor-pointer hover:bg-slate-100/60'
-                    : paymentMethod === 'upi'
-                    ? 'border-blue-600 bg-blue-50/40 ring-1.5 ring-blue-600 shadow-2xs cursor-pointer'
-                    : paymentErrorGlow && !paymentMethod
-                    ? 'border-red-400 bg-red-50/15 cursor-pointer'
-                    : 'border-slate-200/90 bg-white hover:bg-slate-50/80 cursor-pointer'
+                className={`p-3.5 space-y-3 cursor-pointer transition-colors select-none ${
+                  paymentMethod === 'upi'
+                    ? 'bg-blue-50/30'
+                    : 'hover:bg-slate-50/50'
                 }`}
                 id="payment-method-upi-btn"
               >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
+                    {/* Clean Tinted Icon Wrapper - Never Solid Black */}
                     <div
-                      className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors ${
+                      className={`w-10 h-10 rounded-[14px] flex items-center justify-center transition-all ${
                         !isOnlinePaymentEnabled
-                          ? 'bg-slate-200/80 text-slate-400'
+                          ? 'bg-slate-100 text-slate-400 border border-slate-200/60'
                           : paymentMethod === 'upi'
-                          ? 'bg-blue-600 text-white'
-                          : 'bg-blue-50 text-blue-700'
+                          ? 'bg-blue-50 text-blue-600 border border-blue-200/90 shadow-2xs'
+                          : 'bg-slate-100/80 text-slate-600 border border-slate-200/50'
                       }`}
                     >
-                      <SmartphoneIcon className="w-4.5 h-4.5" />
+                      <SmartphoneIcon className="w-5 h-5 stroke-[1.8]" />
                     </div>
-                    <span className={`text-xs font-bold ${!isOnlinePaymentEnabled ? 'text-slate-600' : 'text-slate-900'}`}>
-                      Pay Online / UPI
-                    </span>
+                    <div>
+                      <span className={`text-[14px] font-bold block leading-tight ${!isOnlinePaymentEnabled ? 'text-slate-500' : 'text-slate-900'}`}>
+                        Pay Online / UPI
+                      </span>
+                    </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2.5">
                     {!isOnlinePaymentEnabled ? (
-                      <span className="text-[10px] font-bold text-slate-500 bg-slate-200/80 px-2.5 py-0.5 rounded-full border border-slate-300/60 flex items-center gap-1">
+                      <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full border border-slate-200 flex items-center gap-1">
                         <Ban className="w-2.5 h-2.5" /> Unavailable
                       </span>
                     ) : (
                       <>
-                        <span className="text-[10px] font-bold text-blue-700 bg-blue-100/80 px-2.5 py-0.5 rounded-full border border-blue-200 flex items-center gap-1">
-                          <Zap className="w-2.5 h-2.5 text-blue-600 fill-blue-600" /> Fast
+                        <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200 flex items-center gap-1">
+                          <Zap className="w-2.5 h-2.5 text-blue-600 fill-blue-600" /> Instant
                         </span>
+                        {/* iOS Radio */}
                         <div
-                          className={`w-4.5 h-4.5 rounded-full border flex items-center justify-center transition-all ${
+                          className={`w-5 h-5 rounded-full border flex items-center justify-center transition-all ${
                             paymentMethod === 'upi'
-                              ? 'border-blue-600 bg-blue-600 text-white'
+                              ? 'border-blue-600 bg-blue-600 text-white shadow-2xs'
                               : 'border-slate-300 bg-white'
                           }`}
                         >
@@ -863,27 +1124,27 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   </div>
                 </div>
 
-                {/* Inline Notice when Online Payment is Toggled OFF and user tries to select it */}
+                {/* Inline Notice when Online Payment is Toggled OFF and clicked */}
                 {!isOnlinePaymentEnabled && upiUnavailableNotice && (
-                  <div className="p-2.5 bg-amber-50 rounded-xl border border-amber-200 text-amber-900 text-[11px] font-medium flex items-center gap-1.5 animate-in fade-in duration-150">
+                  <div className="p-2.5 bg-amber-50 rounded-[12px] border border-amber-200 text-amber-900 text-[11px] font-medium flex items-center gap-1.5 animate-in fade-in duration-150">
                     <AlertCircleIcon className="w-3.5 h-3.5 shrink-0 text-amber-600" />
-                    <span>Currently unavailable. Please select <strong>Pay on Delivery</strong>.</span>
+                    <span>Currently unavailable. Please choose <strong>Pay on Delivery</strong>.</span>
                   </div>
                 )}
 
-                {/* Refined UPI Action Box when selected and enabled */}
+                {/* UPI Interactive Box when selected */}
                 {isOnlinePaymentEnabled && paymentMethod === 'upi' && (
-                  <div className="pt-2 border-t border-blue-200/60 space-y-2 animate-in fade-in duration-150">
+                  <div className="pt-2 border-t border-blue-100 space-y-2.5 animate-in fade-in duration-150">
                     {/* Copy UPI VPA chip */}
-                    <div className="flex items-center justify-between text-[11px] bg-white p-2 rounded-xl border border-blue-200/80 shadow-2xs">
+                    <div className="flex items-center justify-between text-[11.5px] bg-white p-2.5 rounded-[12px] border border-blue-200/80 shadow-2xs">
                       <div className="flex items-center gap-1.5 truncate">
-                        <span className="text-slate-500 text-[10px] font-medium">UPI VPA:</span>
-                        <span className="font-mono font-bold text-slate-900 text-[11px] truncate">{upiId}</span>
+                        <span className="text-slate-400 text-[11px]">UPI VPA:</span>
+                        <span className="font-mono font-bold text-slate-900 text-[11.5px] truncate">{upiId}</span>
                       </div>
                       <button
                         type="button"
                         onClick={handleCopyUpiId}
-                        className="shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[10px] font-bold text-slate-700 transition-colors cursor-pointer"
+                        className="shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-slate-100 hover:bg-slate-200 text-[10.5px] font-bold text-slate-700 transition-colors cursor-pointer"
                       >
                         {copiedUpi ? (
                           <>
@@ -909,7 +1170,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                           e.stopPropagation();
                           triggerHaptic('medium');
                         }}
-                        className="flex-1 py-2 px-3 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 shadow-2xs active:scale-95 transition-all cursor-pointer"
+                        className="flex-1 py-2.5 px-3 bg-blue-600 hover:bg-blue-700 text-white text-[12.5px] font-bold rounded-[12px] flex items-center justify-center gap-1.5 shadow-2xs active:scale-[0.98] transition-all cursor-pointer"
                       >
                         <ExternalLinkIcon className="w-3.5 h-3.5" />
                         <span>Pay ₹{grandTotal} with UPI App</span>
@@ -922,7 +1183,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                           triggerHaptic('light');
                           setShowUpiQr(!showUpiQr);
                         }}
-                        className="py-2 px-3 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold rounded-xl flex items-center gap-1 transition-all cursor-pointer shrink-0"
+                        className="py-2.5 px-3 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-[12px] font-bold rounded-[12px] flex items-center gap-1 transition-all cursor-pointer shrink-0"
                       >
                         <QrCodeIcon className="w-3.5 h-3.5 text-slate-600" />
                         <span>{showUpiQr ? 'Hide QR' : 'Show QR'}</span>
@@ -932,14 +1193,14 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
                     {/* Expandable Clean QR Code Card */}
                     {showUpiQr && (
-                      <div className="p-3 bg-white rounded-2xl border border-slate-200 flex flex-col items-center justify-center space-y-1.5 text-center animate-in fade-in duration-150">
+                      <div className="p-4 bg-white rounded-[16px] border border-slate-200 flex flex-col items-center justify-center space-y-2 text-center animate-in fade-in duration-150">
                         <QRCodeSVG
                           value={activeUpiDeeplink}
-                          size={120}
+                          size={130}
                           level="M"
                           includeMargin={true}
                         />
-                        <p className="text-[10px] text-slate-500 font-medium">
+                        <p className="text-[10.5px] text-slate-500 font-medium">
                           Scan with Google Pay, PhonePe, Paytm or BHIM
                         </p>
                       </div>
@@ -951,8 +1212,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           </div>
         </form>
 
-        {/* Floating Clean Bottom CTA Footer - Crisp Solid Capsule Button for 120fps Scroll */}
-        <div className="absolute bottom-0 left-0 right-0 z-30 pointer-events-none p-2.5 sm:p-3.5 pb-[max(env(safe-area-inset-bottom,0.75rem),1.15rem)] flex items-center justify-center">
+        {/* Floating Capsule iOS Action Bar */}
+        <div className="absolute inset-x-0 bottom-0 pointer-events-none p-4 z-30 flex justify-center pb-[max(env(safe-area-inset-bottom,0.85rem),1.25rem)] bg-gradient-to-t from-[#F2F2F7] via-[#F2F2F7]/90 to-transparent pt-6">
           <button
             type="button"
             onClick={executeOrderPlacement}
@@ -960,34 +1221,34 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             onPointerDown={() => {
               if (!isSubmitting) triggerHaptic('heavy');
             }}
-            className={`pointer-events-auto max-w-xl w-full h-16 px-6 sm:px-8 active:scale-[0.98] rounded-full border transition-colors duration-150 cursor-pointer group select-none disabled:opacity-70 disabled:cursor-not-allowed flex items-center justify-between ${
+            className={`pointer-events-auto w-full max-w-[420px] h-[54px] sm:h-[58px] px-5 active:scale-[0.98] rounded-full border transition-all duration-150 cursor-pointer select-none disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-between shadow-[0_12px_28px_rgba(15,23,42,0.22)] ${
               paymentMethod
-                ? 'bg-slate-950 hover:bg-slate-900 text-white border-slate-900 shadow-[0_12px_32px_rgba(15,23,42,0.28)] ring-1.5 ring-slate-800'
-                : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-200/90 shadow-[0_10px_28px_rgba(15,23,42,0.08)]'
+                ? 'bg-slate-950 hover:bg-slate-900 text-white border-slate-900'
+                : 'bg-white hover:bg-slate-50 text-slate-900 border-slate-200/90 shadow-[0_6px_20px_rgba(0,0,0,0.08)]'
             }`}
             id="checkout-confirm-btn"
           >
             {isSubmitting ? (
               <div className="flex items-center justify-center w-full gap-2.5 py-0.5">
                 <Loader2Icon className={`w-5 h-5 animate-spin ${paymentMethod ? 'text-white' : 'text-slate-800'}`} />
-                <span className={`text-sm sm:text-base font-extrabold tracking-wide ${paymentMethod ? 'text-white' : 'text-slate-950'}`}>Placing order...</span>
+                <span className={`text-[14px] sm:text-[15px] font-bold tracking-tight ${paymentMethod ? 'text-white' : 'text-slate-950'}`}>Placing order...</span>
               </div>
             ) : (
               <>
-                <div className={`flex items-center gap-3 font-heading font-black text-sm sm:text-base ${paymentMethod ? 'text-white' : 'text-slate-950'}`}>
-                  <span className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform ${
+                <div className={`flex items-center gap-2.5 font-heading font-bold text-[14.5px] sm:text-[15.5px] ${paymentMethod ? 'text-white' : 'text-slate-950'}`}>
+                  <span className={`w-6.5 h-6.5 rounded-full flex items-center justify-center shrink-0 ${
                     paymentMethod 
-                      ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-400/40 shadow-xs' 
-                      : 'bg-slate-900/5 border border-slate-900/10 text-slate-900'
+                      ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-400/40' 
+                      : 'bg-slate-900/5 border border-slate-900/10 text-slate-800'
                   }`}>
-                    <CheckIcon className="w-4 h-4 stroke-[3]" />
+                    <CheckIcon className="w-3.5 h-3.5 stroke-[3]" />
                   </span>
-                  <span className="tracking-tight font-black">
+                  <span className="tracking-tight">
                     Place Order
                   </span>
                 </div>
-                <div className={`flex items-baseline gap-1 font-heading font-black text-xl tracking-tight ${paymentMethod ? 'text-white' : 'text-slate-950'}`}>
-                  <span className={`text-sm font-bold select-none ${paymentMethod ? 'text-slate-400' : 'text-slate-600'}`}>₹</span>
+                <div className={`flex items-baseline gap-0.5 font-heading font-black text-[18px] sm:text-[20px] tracking-tight ${paymentMethod ? 'text-white' : 'text-slate-950'}`}>
+                  <span className={`text-xs font-semibold select-none mr-0.5 ${paymentMethod ? 'text-slate-400' : 'text-slate-500'}`}>₹</span>
                   <span>{grandTotal}</span>
                 </div>
               </>
@@ -995,7 +1256,6 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           </button>
         </div>
       </div>
-
       {/* Quota Exhausted Modal with WhatsApp Checkout Fallback */}
       {quotaModalOpen && pendingWhatsAppData && (
         <QuotaExhaustedModal

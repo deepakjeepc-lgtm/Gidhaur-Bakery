@@ -4,23 +4,31 @@ import {
   ChefHat, Bike, PackageCheck, Loader2, AlertCircle, 
   RefreshCw, XCircle, Clock,
   ShoppingBag, MapPin, FileText, CheckCircle2,
-  Ban, AlertTriangle, Info
+  Ban, AlertTriangle, Info, Bell
 } from 'lucide-react';
 import { db } from '../firebase/config';
 import { doc, collection, query, where, limit, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { guardedGetDoc, guardedGetDocs, guardedOnSnapshot } from '../services/firestoreReadGuard';
 import { Order, OrderStatus } from '../types';
+import { registerPushSubscription, triggerServerTestPush } from '../utils/sound';
 import { subscribeToLiveSync } from '../services/syncService';
 import {
   isOrderFromToday,
   getTodayDateString,
   getCustomerOwnOrders,
+  getCustomerHistoryOrders,
+  updateCustomerStoredOrder,
+  getArchivedOrders,
+  syncArchivedOrdersFromServer,
+  performDailyOrderRollover,
   removeCustomerOwnOrder,
   getDeletedOrderIds,
   markOrderPermanentlyDeleted,
   clearAllTrackingHistory,
   ensureCleanSlateReset,
 } from '../services/orderArchiveService';
+import { useAuth } from '../context/AuthContext';
+import { getCachedCustomerProfile } from './customerUserHelper';
 import { triggerHaptic } from '../utils/haptics';
 import { getOrderCategoryClassification } from '../utils/orderCategoryHelper';
 import { checkAndNotifyCustomerOrderStatus, registerCustomerOrderForNotifications } from '../services/customerNotificationService';
@@ -88,8 +96,17 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({
   onBackToMenu,
   onReorder,
 }) => {
+  const { user } = useAuth();
+  const cachedProfile = getCachedCustomerProfile();
+  const isRegisteredUser = Boolean(user || cachedProfile?.uid);
+  const registeredUid = user?.uid || cachedProfile?.uid || '';
+  const registeredPhone = String(cachedProfile?.PHONE || user?.phoneNumber || '').replace(/\D/g, '').slice(-10);
+  const registeredEmail = String(cachedProfile?.EMAIL || user?.email || '').trim().toLowerCase();
+
+  const [activeSubTab, setActiveSubTab] = useState<'today' | 'history'>('today');
   const [searchInput, setSearchInput] = useState('');
   const [orders, setOrders] = useState<Order[]>([]);
+  const [historyOrders, setHistoryOrders] = useState<Order[]>([]);
   const [expandedOrders, setExpandedOrders] = useState<Set<string>>(new Set());
   const [itemsModalOrder, setItemsModalOrder] = useState<Order | null>(null);
   const [orderToCancel, setOrderToCancel] = useState<Order | null>(null);
@@ -97,7 +114,35 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({
   
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [isSearchBoxOpen, setIsSearchBoxOpen] = useState(true);
+  const [isSearchBoxOpen, setIsSearchBoxOpen] = useState<boolean>(() => {
+    const initialToday = getCustomerOwnOrders();
+    return initialToday.length === 0;
+  });
+  const [pushNotificationStatus, setPushNotificationStatus] = useState<string>(() => {
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      return Notification.permission;
+    }
+    return 'default';
+  });
+  const [isPushBannerDismissed, setIsPushBannerDismissed] = useState(false);
+
+  const handleEnablePushAlerts = async () => {
+    triggerHaptic('medium');
+    const activeIds = orders.map((o) => o.orderId || o.id).filter(Boolean);
+    const ok = await registerPushSubscription('customer', {
+      orderIds: activeIds,
+      phone: registeredPhone || (orders[0]?.phone ? String(orders[0].phone).replace(/\D/g, '').slice(-10) : ''),
+      email: registeredEmail,
+    });
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      setPushNotificationStatus(Notification.permission);
+    }
+    if (ok) {
+      triggerHaptic('success');
+      triggerServerTestPush('customer', 4).catch(() => {});
+      setIsPushBannerDismissed(true);
+    }
+  };
   const unsubscribeRef = React.useRef<(() => void) | null>(null);
   const orderListenersMapRef = React.useRef<Map<string, () => void>>(new Map());
 
@@ -141,6 +186,8 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({
     return {
       id: data.id || ordId,
       orderId: ordId,
+      customerUid: data.customerUid || data.userId,
+      customerEmail: data.customerEmail,
       customerName: data.customerName || 'Customer',
       phone: data.phone || '',
       address: data.address || '',
@@ -155,15 +202,17 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({
       assignedAgentId: data.assignedAgentId,
       assignedAgentName: data.assignedAgentName,
       assignedAgentPhone: data.assignedAgentPhone,
+      assignedAgentVehicle: data.assignedAgentVehicle,
+      assignedAgentVehicleNumber: data.assignedAgentVehicleNumber,
       customerLocation: data.customerLocation,
       riderLocation: data.riderLocation,
-      createdAt: data.createdAt instanceof Date ? data.createdAt : (data.createdAt ? new Date(data.createdAt) : new Date()),
-      updatedAt: data.updatedAt instanceof Date ? data.updatedAt : (data.updatedAt ? new Date(data.updatedAt) : undefined),
+      createdAt: data.createdAt?.toDate ? data.createdAt.toDate() : (data.createdAt instanceof Date ? data.createdAt : (data.createdAt ? new Date(data.createdAt) : new Date())),
+      updatedAt: data.updatedAt?.toDate ? data.updatedAt.toDate() : (data.updatedAt instanceof Date ? data.updatedAt : (data.updatedAt ? new Date(data.updatedAt) : undefined)),
       statusTimestamps: data.statusTimestamps,
-      kitchenSentAt: data.kitchenSentAt,
-      acceptedAt: data.acceptedAt,
-      dispatchedAt: data.dispatchedAt,
-      deliveredAt: data.deliveredAt,
+      kitchenSentAt: data.kitchenSentAt?.toDate ? data.kitchenSentAt.toDate() : data.kitchenSentAt,
+      acceptedAt: data.acceptedAt?.toDate ? data.acceptedAt.toDate() : data.acceptedAt,
+      dispatchedAt: data.dispatchedAt?.toDate ? data.dispatchedAt.toDate() : data.dispatchedAt,
+      deliveredAt: data.deliveredAt?.toDate ? data.deliveredAt.toDate() : data.deliveredAt,
       cancellationRequested: data.cancellationRequested,
       cancellationStatus: data.cancellationStatus,
       cancellationReason: data.cancellationReason,
@@ -172,9 +221,64 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({
     };
   };
 
+  /**
+   * Deduplicates orders and sorts newest-first (latest order always at index 0).
+   * Excludes any order marked as permanently deleted by Admin.
+   */
+  const dedupeAndSortNewestFirst = React.useCallback((list: Order[]): Order[] => {
+    const deletedSet = getDeletedOrderIds();
+    const map = new Map<string, Order>();
+    list.forEach((o) => {
+      if (!o || (!o.orderId && !o.id)) return;
+      if (!Array.isArray(o.items) || o.items.length === 0) return;
+      if ((o as any).isDeleted) return;
+      const id1 = String(o.id || '').toLowerCase();
+      const id2 = String(o.orderId || '').toLowerCase();
+      if ((id1 && deletedSet.has(id1)) || (id2 && deletedSet.has(id2))) return;
+      const key = id2 || id1;
+      const existing = map.get(key);
+      map.set(key, existing ? { ...existing, ...o } : o);
+    });
+    return Array.from(map.values()).sort((a, b) => {
+      const tA = a.createdAt instanceof Date ? a.createdAt.getTime() : new Date(a.createdAt || 0).getTime();
+      const tB = b.createdAt instanceof Date ? b.createdAt.getTime() : new Date(b.createdAt || 0).getTime();
+      return tB - tA;
+    });
+  }, []);
+
+  /**
+   * Checks if an order belongs to the current Registered User or was placed on this device.
+   */
+  const doesOrderBelongToCustomer = React.useCallback(
+    (rawOrd: any, deviceOrderIds: Set<string>): boolean => {
+      if (!rawOrd) return false;
+      const id1 = String(rawOrd.id || '').toLowerCase();
+      const id2 = String(rawOrd.orderId || '').toLowerCase();
+      if ((id1 && deviceOrderIds.has(id1)) || (id2 && deviceOrderIds.has(id2))) {
+        return true;
+      }
+      if (rawOrd.placedOnThisDevice === true) {
+        return true;
+      }
+      if (!isRegisteredUser) return false;
+
+      const ordUid = String(rawOrd.customerUid || rawOrd.userId || '');
+      if (registeredUid && ordUid && ordUid === registeredUid) return true;
+
+      const ordPhone = String(rawOrd.phone || '').replace(/\D/g, '').slice(-10);
+      if (registeredPhone.length >= 10 && ordPhone === registeredPhone) return true;
+
+      const ordEmail = String(rawOrd.customerEmail || '').trim().toLowerCase();
+      if (registeredEmail && ordEmail && ordEmail === registeredEmail) return true;
+
+      return false;
+    },
+    [isRegisteredUser, registeredUid, registeredPhone, registeredEmail]
+  );
+
   const [currentDateStr, setCurrentDateStr] = useState(() => getTodayDateString());
 
-  // Helper to purge deleted/archived orders from local storage and state
+  // Helper to purge deleted orders from local storage
   const purgeOrderFromLocalCache = (identifier: string, extraKeys: string[] = []) => {
     try {
       removeCustomerOwnOrder(identifier, extraKeys);
@@ -183,31 +287,11 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({
     }
   };
 
-  const purgePhoneOrdersFromLocalCache = (phoneDigits: string) => {
-    try {
-      const cleanDigits = phoneDigits.replace(/\D/g, '');
-      const ownOrders = getCustomerOwnOrders();
-      const matchingIds: string[] = [];
-      ownOrders.forEach((o: any) => {
-        const oPhone = String(o.phone || '').replace(/\D/g, '');
-        if (oPhone === cleanDigits || (cleanDigits.length >= 10 && oPhone.endsWith(cleanDigits))) {
-          if (o.id) matchingIds.push(o.id);
-          if (o.orderId) matchingIds.push(o.orderId);
-        }
-      });
-      if (matchingIds.length > 0) {
-        removeCustomerOwnOrder(matchingIds[0], matchingIds.slice(1));
-      }
-    } catch (e) {
-      console.warn('Error purging phone orders from cache:', e);
-    }
-  };
-
   const fetchFallbackOrders = async (
     identifier: string,
     isPhone: boolean
   ): Promise<Order[]> => {
-    const clean = identifier.trim().toLowerCase();
+    const clean = identifier.trim().toLowerCase().replace(/^#+/, '');
     const cleanNoHyphen = clean.replace(/-/g, '');
     const cleanDigits = identifier.replace(/\D/g, '');
     const deletedSet = getDeletedOrderIds();
@@ -217,35 +301,33 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({
     const isEligibleOrder = (o: any): boolean => {
       if (!o || (!o.orderId && !o.id)) return false;
       if (!Array.isArray(o.items) || o.items.length === 0) return false;
-      if (
-        o.isArchived ||
-        o.archived ||
-        o.status === 'archived' ||
-        o.status === 'completed' ||
-        o.isDeleted
-      ) {
-        return false;
-      }
+      if (o.isDeleted) return false;
       const id1 = String(o.id || '').toLowerCase();
       const id2 = String(o.orderId || '').toLowerCase();
       if ((id1 && deletedSet.has(id1)) || (id2 && deletedSet.has(id2))) return false;
-      return isOrderFromToday(o, todayStr);
+      if (!isRegisteredUser) {
+        return isOrderFromToday(o, todayStr);
+      }
+      return true;
     };
 
-    // 1. Check customer's own device orders first
+    const matchesIdentifier = (o: any): boolean => {
+      const oPhone = String(o.phone || '').replace(/\D/g, '');
+      const oId = String(o.orderId || o.id || '').toLowerCase().replace(/^#+/, '');
+      const oIdNoHyphen = oId.replace(/-/g, '');
+      return isPhone
+        ? oPhone === cleanDigits || (cleanDigits.length >= 10 && oPhone.endsWith(cleanDigits))
+        : oId === clean ||
+          oIdNoHyphen === cleanNoHyphen ||
+          (cleanDigits.length > 0 && (oId === cleanDigits || oId.endsWith(cleanDigits)));
+    };
+
+    // 1. Check customer's own device orders & history first
     try {
-      const localList = getCustomerOwnOrders();
-      localList.forEach((o) => {
+      const combinedLocal = [...getCustomerOwnOrders(), ...(isRegisteredUser ? getCustomerHistoryOrders() : [])];
+      combinedLocal.forEach((o) => {
         if (!isEligibleOrder(o)) return;
-        const oPhone = String(o.phone || '').replace(/\D/g, '');
-        const oId = String(o.orderId || o.id || '').toLowerCase();
-        const oIdNoHyphen = oId.replace(/-/g, '');
-        const matches = isPhone
-          ? oPhone === cleanDigits || (cleanDigits.length >= 10 && oPhone.endsWith(cleanDigits))
-          : oId === clean ||
-            oIdNoHyphen === cleanNoHyphen ||
-            (cleanDigits.length > 0 && (oId === cleanDigits || oId.endsWith(cleanDigits)));
-        if (matches && !results.some((r) => r.orderId === (o.orderId || o.id))) {
+        if (matchesIdentifier(o) && !results.some((r) => r.orderId === (o.orderId || o.id))) {
           results.push(normalizeOrder(o));
         }
       });
@@ -253,7 +335,7 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({
       console.warn('LocalStorage orders fallback notice:', err);
     }
 
-    // 2. Check local backend Express API strictly for matching ID/phone from today
+    // 2. Check local backend Express API
     try {
       const res = await fetch('/api/orders');
       if (res.ok) {
@@ -261,15 +343,7 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({
         if (Array.isArray(apiOrders)) {
           apiOrders.forEach((o) => {
             if (!isEligibleOrder(o)) return;
-            const oPhone = String(o.phone || '').replace(/\D/g, '');
-            const oId = String(o.orderId || o.id || '').toLowerCase();
-            const oIdNoHyphen = oId.replace(/-/g, '');
-            const matches = isPhone
-              ? oPhone === cleanDigits || (cleanDigits.length >= 10 && oPhone.endsWith(cleanDigits))
-              : oId === clean ||
-                oIdNoHyphen === cleanNoHyphen ||
-                (cleanDigits.length > 0 && (oId === cleanDigits || oId.endsWith(cleanDigits)));
-            if (matches && !results.some((r) => r.orderId === (o.orderId || o.id))) {
+            if (matchesIdentifier(o) && !results.some((r) => r.orderId === (o.orderId || o.id))) {
               results.push(normalizeOrder(o));
             }
           });
@@ -279,32 +353,48 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({
       console.warn('API orders fetch notice:', err);
     }
 
-    return results;
+    return dedupeAndSortNewestFirst(results);
   };
 
   // Automatic Midnight Date Rollover on Customer Side:
-  // As soon as the next calendar date arrives, clear all previous-day orders from customer view & localStorage
+  // As soon as the calendar date changes at 12:00 AM:
+  // 1) All previous-day orders (in ANY status) move into Admin Archive.
+  // 2) For Guest users: previous-day orders permanently disappear from the Guest screen.
+  // 3) For Registered users: previous-day orders automatically shift from Today sub-tab into History sub-tab.
   useEffect(() => {
     const checkDateRollover = () => {
       const today = getTodayDateString();
       if (today !== currentDateStr) {
         setCurrentDateStr(today);
+        // Trigger rollover in storage (moves past-day CUSTOMER_OWN_ORDERS into Admin Archive & CUSTOMER_HISTORY_ORDERS)
         getCustomerOwnOrders();
-        setOrders((prev) => {
-          const valid = prev.filter((o) => isOrderFromToday(o, today));
-          if (valid.length === 0) {
+
+        setOrders((prevToday) => {
+          if (prevToday.length > 0) {
+            performDailyOrderRollover(prevToday);
+          }
+          const stillToday = prevToday.filter((o) => isOrderFromToday(o, today));
+          const rolledToPast = prevToday.filter((o) => !isOrderFromToday(o, today));
+
+          if (isRegisteredUser && rolledToPast.length > 0) {
+            setHistoryOrders((prevHist) => dedupeAndSortNewestFirst([...rolledToPast, ...prevHist]));
+          }
+
+          if (stillToday.length === 0) {
             clearAllActiveListeners();
-            setIsSearchBoxOpen(true);
+            if (!isRegisteredUser) {
+              setIsSearchBoxOpen(true);
+            }
             setErrorMessage(null);
             setItemsModalOrder(null);
             setOrderToCancel(null);
           }
-          return valid;
+          return dedupeAndSortNewestFirst(stillToday);
         });
       }
     };
 
-    const timer = setInterval(checkDateRollover, 15000);
+    const timer = setInterval(checkDateRollover, 10000);
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
         checkDateRollover();
@@ -315,17 +405,70 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({
       clearInterval(timer);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [currentDateStr, clearAllActiveListeners]);
+  }, [currentDateStr, isRegisteredUser, clearAllActiveListeners, dedupeAndSortNewestFirst]);
 
-  // Real-time SSE live updates & instant Admin archive/deletion sync
+  // Real-time SSE live updates & 0ms instant Admin deletion sync across Guest, Today, and History
   useEffect(() => {
+    const removeDeletedIdsFromState = (rawIds: string[]) => {
+      const validIds = rawIds.filter(Boolean);
+      if (validIds.length === 0) return;
+      markOrderPermanentlyDeleted(validIds[0], validIds.slice(1));
+      purgeOrderFromLocalCache(validIds[0], validIds.slice(1));
+
+      const delLower = new Set(validIds.map((id) => String(id).toLowerCase()));
+      validIds.forEach((id) => {
+        const unsub = orderListenersMapRef.current.get(id);
+        if (unsub) {
+          try {
+            unsub();
+          } catch {}
+          orderListenersMapRef.current.delete(id);
+        }
+      });
+
+      setOrders((prev) => {
+        const next = prev.filter(
+          (o) =>
+            !delLower.has(String(o.id || '').toLowerCase()) &&
+            !delLower.has(String(o.orderId || '').toLowerCase())
+        );
+        if (next.length === 0 && !isRegisteredUser) {
+          clearAllActiveListeners();
+          setIsSearchBoxOpen(true);
+        }
+        return next;
+      });
+
+      setHistoryOrders((prev) =>
+        prev.filter(
+          (o) =>
+            !delLower.has(String(o.id || '').toLowerCase()) &&
+            !delLower.has(String(o.orderId || '').toLowerCase())
+        )
+      );
+
+      setItemsModalOrder((prev) =>
+        prev && (delLower.has(String(prev.id || '').toLowerCase()) || delLower.has(String(prev.orderId || '').toLowerCase()))
+          ? null
+          : prev
+      );
+      setOrderToCancel((prev) =>
+        prev && (delLower.has(String(prev.id || '').toLowerCase()) || delLower.has(String(prev.orderId || '').toLowerCase()))
+          ? null
+          : prev
+      );
+    };
+
     const unsub = subscribeToLiveSync({
       onOrdersUpdate: (incomingOrders) => {
         if (!Array.isArray(incomingOrders)) return;
         const deletedSet = getDeletedOrderIds();
         const todayStr = getTodayDateString();
+
         setOrders((prev) => {
           if (prev.length === 0) return prev;
+          const rolledOverForHistory: Order[] = [];
+
           const next = prev
             .filter((ord) => {
               const id1 = String(ord.id || '').toLowerCase();
@@ -337,20 +480,18 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({
               const match = incomingOrders.find(
                 (io) => io.id === ord.id || io.orderId === ord.orderId
               );
-              if (!match) {
+              if (match && (match as any).isDeleted) {
+                markOrderPermanentlyDeleted(ord.id, [ord.orderId]);
                 purgeOrderFromLocalCache(ord.id, [ord.orderId]);
                 return false;
               }
-              if (
-                match.isArchived ||
-                match.archivedAt ||
-                (match as any).archived ||
-                (match as any).status === 'archived' ||
-                (match as any).status === 'completed' ||
-                (match as any).isDeleted ||
-                !isOrderFromToday(match, todayStr)
-              ) {
-                purgeOrderFromLocalCache(ord.id, [ord.orderId, match.id, match.orderId]);
+              const targetToCheck = match ? normalizeOrder(match) : ord;
+              if (!isOrderFromToday(targetToCheck, todayStr)) {
+                if (isRegisteredUser) {
+                  rolledOverForHistory.push(targetToCheck);
+                } else {
+                  purgeOrderFromLocalCache(ord.id, [ord.orderId]);
+                }
                 return false;
               }
               return true;
@@ -359,19 +500,38 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({
               const updated = incomingOrders.find(
                 (io) => io.id === ord.id || io.orderId === ord.orderId
               );
-              return updated ? normalizeOrder(updated) : ord;
+              if (updated) {
+                const norm = normalizeOrder(updated);
+                updateCustomerStoredOrder(norm);
+                return norm;
+              }
+              return ord;
             });
 
-          if (next.length === 0 && prev.length > 0) {
-            clearAllActiveListeners();
-            setIsSearchBoxOpen(true);
-            setErrorMessage(null);
-            setSearchInput('');
-            setItemsModalOrder(null);
-            setOrderToCancel(null);
+          if (isRegisteredUser && rolledOverForHistory.length > 0) {
+            setHistoryOrders((prevHist) => dedupeAndSortNewestFirst([...rolledOverForHistory, ...prevHist]));
           }
-          return next;
+
+          return dedupeAndSortNewestFirst(next);
         });
+
+        if (isRegisteredUser) {
+          setHistoryOrders((prevHist) => {
+            if (prevHist.length === 0) return prevHist;
+            return prevHist
+              .filter((ord) => {
+                const id1 = String(ord.id || '').toLowerCase();
+                const id2 = String(ord.orderId || '').toLowerCase();
+                return !deletedSet.has(id1) && !deletedSet.has(id2);
+              })
+              .map((ord) => {
+                const updated = incomingOrders.find(
+                  (io) => io.id === ord.id || io.orderId === ord.orderId
+                );
+                return updated ? normalizeOrder(updated) : ord;
+              });
+          });
+        }
       },
       onOrdersDeleted: (payload) => {
         if (!payload) return;
@@ -379,6 +539,7 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({
           clearAllTrackingHistory();
           clearAllActiveListeners();
           setOrders([]);
+          setHistoryOrders([]);
           setIsSearchBoxOpen(true);
           setErrorMessage(null);
           setSearchInput('');
@@ -388,27 +549,7 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({
         }
 
         if (Array.isArray(payload.deletedIds) && payload.deletedIds.length > 0) {
-          const firstId = payload.deletedIds[0];
-          const restIds = payload.deletedIds.slice(1);
-          markOrderPermanentlyDeleted(firstId, restIds);
-          purgeOrderFromLocalCache(firstId, restIds);
-          const delLower = new Set(payload.deletedIds.map((id) => String(id).toLowerCase()));
-          setOrders((prev) => {
-            const next = prev.filter(
-              (o) =>
-                !delLower.has(String(o.id || '').toLowerCase()) &&
-                !delLower.has(String(o.orderId || '').toLowerCase())
-            );
-            if (next.length === 0) {
-              clearAllActiveListeners();
-              setIsSearchBoxOpen(true);
-              setErrorMessage(null);
-              setSearchInput('');
-              setItemsModalOrder(null);
-              setOrderToCancel(null);
-            }
-            return next;
-          });
+          removeDeletedIdsFromState(payload.deletedIds);
         }
       },
     });
@@ -416,43 +557,60 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({
     const handleOrderRemoved = (e: Event) => {
       const detail = (e as CustomEvent).detail;
       if (!detail) return;
-      const key = detail.orderId || detail.id;
-      const extra = [detail.id, detail.orderId].filter(Boolean);
-      if (key) {
-        markOrderPermanentlyDeleted(key, extra);
-        purgeOrderFromLocalCache(key, extra);
-        const delSet = new Set(extra.map((id) => String(id).toLowerCase()));
-        setOrders((prev) => {
-          const next = prev.filter(
-            (o) =>
-              !delSet.has(String(o.id || '').toLowerCase()) &&
-              !delSet.has(String(o.orderId || '').toLowerCase())
-          );
-          if (next.length === 0) {
-            clearAllActiveListeners();
-            setIsSearchBoxOpen(true);
-            setErrorMessage(null);
-            setSearchInput('');
-            setItemsModalOrder(null);
-            setOrderToCancel(null);
-          }
-          return next;
-        });
+      const allIds = [detail.orderId, detail.id, ...(Array.isArray(detail.extraIds) ? detail.extraIds : [])].filter(Boolean);
+      if (allIds.length > 0) {
+        removeDeletedIdsFromState(allIds);
       }
     };
+
+    const handleTrackingCleared = () => {
+      clearAllActiveListeners();
+      setOrders([]);
+      setHistoryOrders([]);
+      setIsSearchBoxOpen(true);
+      setItemsModalOrder(null);
+      setOrderToCancel(null);
+    };
+
+    const handleArchiveUpdated = () => {
+      const deletedSet = getDeletedOrderIds();
+      setOrders((prev) =>
+        prev.filter((o) => {
+          const id1 = String(o.id || '').toLowerCase();
+          const id2 = String(o.orderId || '').toLowerCase();
+          return !deletedSet.has(id1) && !deletedSet.has(id2);
+        })
+      );
+      setHistoryOrders((prev) =>
+        prev.filter((o) => {
+          const id1 = String(o.id || '').toLowerCase();
+          const id2 = String(o.orderId || '').toLowerCase();
+          return !deletedSet.has(id1) && !deletedSet.has(id2);
+        })
+      );
+    };
+
     window.addEventListener('swadeep_order_removed', handleOrderRemoved);
+    window.addEventListener('gidhaur_tracking_history_cleared', handleTrackingCleared);
+    window.addEventListener('gidhaur_order_history_updated', handleArchiveUpdated);
+    window.addEventListener('storage', handleArchiveUpdated);
 
     return () => {
       unsub();
       window.removeEventListener('swadeep_order_removed', handleOrderRemoved);
+      window.removeEventListener('gidhaur_tracking_history_cleared', handleTrackingCleared);
+      window.removeEventListener('gidhaur_order_history_updated', handleArchiveUpdated);
+      window.removeEventListener('storage', handleArchiveUpdated);
     };
-  }, [clearAllActiveListeners]);
+  }, [clearAllActiveListeners, isRegisteredUser, dedupeAndSortNewestFirst]);
 
   const mapDocToOrder = (docSnap: any): Order => {
     const data = docSnap.data();
     return {
       id: docSnap.id,
       orderId: data.orderId || docSnap.id,
+      customerUid: data.customerUid || data.userId,
+      customerEmail: data.customerEmail,
       customerName: data.customerName || 'Customer',
       phone: data.phone || '',
       address: data.address || '',
@@ -487,125 +645,266 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({
   };
 
   /**
-   * Attaches real-time Firestore onSnapshot listeners to each active order for the current user.
-   * Immediately triggers a local state update to remove any order marked as 'archived', 'completed',
-   * deleted, or rolled over past midnight in the Admin Panel.
+   * Attaches real-time Firestore onSnapshot listeners to active today orders for the current user.
+   * Immediately removes any order deleted by Admin (!snap.exists() or liveData.isDeleted),
+   * and shifts any order that rolled over past midnight into History (for registered users) or purges it (for guests).
    */
-  const attachRealtimeListenersForOrders = (targetOrders: Order[], extraAliases: string[] = []) => {
-    clearAllActiveListeners();
+  const attachRealtimeListenersForOrders = React.useCallback(
+    (targetOrders: Order[], extraAliases: string[] = []) => {
+      targetOrders.slice(0, 15).forEach((ord) => {
+        const docId = ord.id || ord.orderId;
+        if (!docId || orderListenersMapRef.current.has(docId)) return;
 
-    targetOrders.slice(0, 5).forEach((ord) => {
-      const docId = ord.id || ord.orderId;
-      if (!docId || orderListenersMapRef.current.has(docId)) return;
-
-      const unsub = guardedOnSnapshot(
-        doc(db, 'orders', docId),
-        `TrackOrderPage.liveDoc.${docId}`,
-        (snap: any) => {
-          const removeThisOrder = (markTombstone: boolean) => {
-            const singleUnsub = orderListenersMapRef.current.get(docId);
-            if (singleUnsub) {
-              try {
-                singleUnsub();
-              } catch {}
-              orderListenersMapRef.current.delete(docId);
-            }
-            const allKeys = [docId, ord.id, ord.orderId, ...extraAliases].filter(Boolean);
-            if (markTombstone) {
-              markOrderPermanentlyDeleted(docId, allKeys);
-            }
-            purgeOrderFromLocalCache(docId, allKeys);
-
-            const keySet = new Set(allKeys.map((k) => String(k).toLowerCase()));
-            setOrders((prev) => {
-              const next = prev.filter(
-                (o) =>
-                  !keySet.has(String(o.id || '').toLowerCase()) &&
-                  !keySet.has(String(o.orderId || '').toLowerCase())
-              );
-              if (next.length === 0) {
-                setIsSearchBoxOpen(true);
-                setErrorMessage(null);
-                setSearchInput('');
-                setItemsModalOrder(null);
-                setOrderToCancel(null);
+        const unsub = guardedOnSnapshot(
+          doc(db, 'orders', docId),
+          `TrackOrderPage.liveDoc.${docId}`,
+          (snap: any) => {
+            const handlePermanentDelete = () => {
+              const singleUnsub = orderListenersMapRef.current.get(docId);
+              if (singleUnsub) {
+                try {
+                  singleUnsub();
+                } catch {}
+                orderListenersMapRef.current.delete(docId);
               }
-              return next;
-            });
-          };
+              const allKeys = [docId, ord.id, ord.orderId, ...extraAliases].filter(Boolean);
+              markOrderPermanentlyDeleted(docId, allKeys);
+              purgeOrderFromLocalCache(docId, allKeys);
 
-          if (!snap.exists()) {
-            removeThisOrder(true);
-            return;
+              const keySet = new Set(allKeys.map((k) => String(k).toLowerCase()));
+              setOrders((prev) => {
+                const next = prev.filter(
+                  (o) =>
+                    !keySet.has(String(o.id || '').toLowerCase()) &&
+                    !keySet.has(String(o.orderId || '').toLowerCase())
+                );
+                if (next.length === 0 && !isRegisteredUser) {
+                  setIsSearchBoxOpen(true);
+                }
+                return next;
+              });
+              setHistoryOrders((prev) =>
+                prev.filter(
+                  (o) =>
+                    !keySet.has(String(o.id || '').toLowerCase()) &&
+                    !keySet.has(String(o.orderId || '').toLowerCase())
+                )
+              );
+            };
+
+            if (!snap.exists()) {
+              handlePermanentDelete();
+              return;
+            }
+
+            const liveData = snap.data();
+            if (liveData.isDeleted) {
+              handlePermanentDelete();
+              return;
+            }
+
+            const updatedOrder = mapDocToOrder(snap);
+            updateCustomerStoredOrder(updatedOrder);
+
+            // Check if date rolled over past midnight
+            if (!isOrderFromToday(updatedOrder)) {
+              const singleUnsub = orderListenersMapRef.current.get(docId);
+              if (singleUnsub) {
+                try {
+                  singleUnsub();
+                } catch {}
+                orderListenersMapRef.current.delete(docId);
+              }
+              performDailyOrderRollover([updatedOrder]);
+              setOrders((prev) =>
+                prev.filter((o) => o.id !== docId && o.orderId !== ord.orderId && o.id !== ord.id)
+              );
+              if (isRegisteredUser) {
+                setHistoryOrders((prevHist) => dedupeAndSortNewestFirst([updatedOrder, ...prevHist]));
+              } else {
+                purgeOrderFromLocalCache(docId, [ord.id, ord.orderId]);
+              }
+              return;
+            }
+
+            setOrders((prev) =>
+              dedupeAndSortNewestFirst(
+                prev.map((o) =>
+                  o.id === docId || o.orderId === ord.orderId || o.id === ord.id ? updatedOrder : o
+                )
+              )
+            );
+          },
+          (err: any) => {
+            console.warn('Direct order doc listener note (offline/quota):', err);
           }
+        );
 
-          const liveData = snap.data();
-          const updatedOrder = mapDocToOrder(snap);
-          if (
-            liveData.isArchived ||
-            liveData.archived ||
-            liveData.status === 'archived' ||
-            liveData.status === 'completed' ||
-            liveData.isDeleted ||
-            !isOrderFromToday(updatedOrder)
-          ) {
-            removeThisOrder(false);
-            return;
-          }
+        orderListenersMapRef.current.set(docId, unsub);
+      });
+    },
+    [isRegisteredUser, dedupeAndSortNewestFirst]
+  );
 
-          setOrders((prev) =>
-            prev.map((o) =>
-              o.id === docId || o.orderId === ord.orderId || o.id === ord.id ? updatedOrder : o
-            )
-          );
-        },
-        (err: any) => {
-          console.warn('Direct order doc listener note (offline/quota):', err);
-        }
-      );
-
-      orderListenersMapRef.current.set(docId, unsub);
-    });
-  };
-
+  // Unified Multi-Order Initializer for both Guest Users and Registered Users
   useEffect(() => {
     let mounted = true;
-    const init = async () => {
+
+    const loadAllUserOrders = async () => {
       try {
         ensureCleanSlateReset();
-        // Strict Privacy: Only load orders explicitly placed on this specific device TODAY
-        const ownDeviceOrders = getCustomerOwnOrders();
+        const todayStr = getTodayDateString();
+        const deletedSet = getDeletedOrderIds();
 
-        if (initialOrderId) {
-          await subscribeToSingleOrder(initialOrderId, false);
-        } else if (initialPhone) {
-          await subscribeToPhoneOrders(initialPhone, false);
-        } else if (ownDeviceOrders.length > 0) {
-          const latestOwnOrderId = ownDeviceOrders[0].orderId || ownDeviceOrders[0].id;
-          await subscribeToSingleOrder(latestOwnOrderId, true);
-        } else {
-          // Brand new install or no orders placed on this device today:
-          // Strictly show blank search screen with ZERO global orders leaked
-          if (mounted) {
+        // 1. Synchronous 0ms load of all device orders from today
+        const ownTodayRaw = getCustomerOwnOrders();
+        const deviceOrderIds = new Set<string>();
+        ownTodayRaw.forEach((o: any) => {
+          if (o?.id) deviceOrderIds.add(String(o.id).toLowerCase());
+          if (o?.orderId) deviceOrderIds.add(String(o.orderId).toLowerCase());
+        });
+
+        if (!isRegisteredUser) {
+          // GUEST USER: Load ALL orders placed on this device today (newest on top)
+          const initialGuestToday = dedupeAndSortNewestFirst(ownTodayRaw.map(normalizeOrder));
+          if (mounted && initialGuestToday.length > 0) {
+            setOrders(initialGuestToday);
+            setExpandedOrders(new Set(initialGuestToday.map((o) => o.orderId)));
+            setIsSearchBoxOpen(false);
+            setErrorMessage(null);
+            attachRealtimeListenersForOrders(initialGuestToday);
+          }
+
+          // If initialOrderId or initialPhone was also passed (e.g. right after placing a new order),
+          // merge it with existing today orders instead of overwriting!
+          if (initialOrderId) {
+            await subscribeToSingleOrder(initialOrderId, true, true);
+          } else if (initialPhone) {
+            await subscribeToPhoneOrders(initialPhone, true, true);
+          } else if (initialGuestToday.length === 0 && mounted) {
             setOrders([]);
             setIsSearchBoxOpen(true);
             setErrorMessage(null);
           }
+          return;
+        }
+
+        // REGISTERED USER: Load both Today orders and History (past-day) orders immediately in 0ms
+        const ownHistoryRaw = getCustomerHistoryOrders();
+        ownHistoryRaw.forEach((o: any) => {
+          if (o?.id) deviceOrderIds.add(String(o.id).toLowerCase());
+          if (o?.orderId) deviceOrderIds.add(String(o.orderId).toLowerCase());
+        });
+
+        const localArchiveRaw = getArchivedOrders();
+        const combinedLocalRaw = [...ownTodayRaw, ...ownHistoryRaw, ...localArchiveRaw].filter((o) =>
+          doesOrderBelongToCustomer(o, deviceOrderIds)
+        );
+
+        const initToday: Order[] = [];
+        const initHistory: Order[] = [];
+
+        combinedLocalRaw.forEach((raw) => {
+          const id1 = String(raw?.id || '').toLowerCase();
+          const id2 = String(raw?.orderId || '').toLowerCase();
+          if ((id1 && deletedSet.has(id1)) || (id2 && deletedSet.has(id2))) return;
+          const norm = normalizeOrder(raw);
+          if (isOrderFromToday(norm, todayStr)) {
+            initToday.push(norm);
+          } else {
+            initHistory.push(norm);
+          }
+        });
+
+        const sortedInitToday = dedupeAndSortNewestFirst(initToday);
+        const sortedInitHistory = dedupeAndSortNewestFirst(initHistory);
+
+        if (mounted) {
+          setOrders(sortedInitToday);
+          setHistoryOrders(sortedInitHistory);
+          if (sortedInitToday.length > 0) {
+            setExpandedOrders(new Set(sortedInitToday.map((o) => o.orderId)));
+            setIsSearchBoxOpen(false);
+          } else if (sortedInitHistory.length > 0) {
+            setIsSearchBoxOpen(false);
+          }
+          if (sortedInitToday.length > 0) {
+            attachRealtimeListenersForOrders(sortedInitToday);
+          }
+        }
+
+        // 2. Sync with backend /api/orders & /api/orders/archive (0 Firestore reads)
+        try {
+          const [liveRes, syncedArchive] = await Promise.all([
+            fetch('/api/orders').then((r) => (r.ok ? r.json() : [])).catch(() => []),
+            syncArchivedOrdersFromServer().catch(() => []),
+          ]);
+
+          if (!mounted) return;
+          const freshDeleted = getDeletedOrderIds();
+          const allFromServer = [
+            ...(Array.isArray(liveRes) ? liveRes : []),
+            ...(Array.isArray(syncedArchive) ? syncedArchive : []),
+          ].filter((o) => doesOrderBelongToCustomer(o, deviceOrderIds));
+
+          if (allFromServer.length > 0) {
+            const nextToday: Order[] = [...sortedInitToday];
+            const nextHist: Order[] = [...sortedInitHistory];
+
+            allFromServer.forEach((raw) => {
+              const id1 = String(raw?.id || '').toLowerCase();
+              const id2 = String(raw?.orderId || '').toLowerCase();
+              if ((id1 && freshDeleted.has(id1)) || (id2 && freshDeleted.has(id2))) return;
+              const norm = normalizeOrder(raw);
+              if (isOrderFromToday(norm, todayStr)) {
+                nextToday.push(norm);
+              } else {
+                nextHist.push(norm);
+              }
+            });
+
+            const mergedToday = dedupeAndSortNewestFirst(nextToday);
+            const mergedHist = dedupeAndSortNewestFirst(nextHist);
+
+            setOrders(mergedToday);
+            setHistoryOrders(mergedHist);
+            if (mergedToday.length > 0) {
+              setIsSearchBoxOpen(false);
+              setExpandedOrders((prev) => {
+                const s = new Set(prev);
+                mergedToday.forEach((o) => s.add(o.orderId));
+                return s;
+              });
+              attachRealtimeListenersForOrders(mergedToday);
+            }
+          }
+        } catch {}
+
+        // 3. If initialOrderId or registeredPhone is available, also sync any missing orders
+        if (initialOrderId) {
+          await subscribeToSingleOrder(initialOrderId, true, true);
+        } else if (registeredPhone.length === 10) {
+          await subscribeToPhoneOrders(registeredPhone, true, true);
         }
       } catch (e) {
-        console.warn('Could not read saved localStorage:', e);
-        if (mounted) {
-          setOrders([]);
-          setIsSearchBoxOpen(true);
-        }
+        console.warn('Order tracking initialization note:', e);
       }
     };
 
-    init();
+    loadAllUserOrders();
     return () => {
       mounted = false;
     };
-  }, [initialOrderId, initialPhone]);
+  }, [
+    initialOrderId,
+    initialPhone,
+    isRegisteredUser,
+    registeredUid,
+    registeredPhone,
+    dedupeAndSortNewestFirst,
+    doesOrderBelongToCustomer,
+    attachRealtimeListenersForOrders,
+  ]);
 
   const getStepTime = (ord: Order, stepKey: string, stepIndex: number, currentStepIndex: number): string | null => {
     // 1. Check statusTimestamps map
@@ -652,7 +951,11 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({
     return null;
   };
 
-  const subscribeToSingleOrder = async (rawId: string, isSilentAutoLoad = false) => {
+  const subscribeToSingleOrder = async (
+    rawId: string,
+    isSilentAutoLoad = false,
+    mergeWithExisting = true
+  ) => {
     const rawClean = rawId.trim();
     if (!rawClean) return;
 
@@ -663,27 +966,54 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({
       (cleanNoHash && deletedSet.has(cleanNoHash.toLowerCase()))
     ) {
       purgeOrderFromLocalCache(rawClean, [cleanNoHash]);
-      setOrders([]);
-      setIsSearchBoxOpen(true);
-      setIsLoading(false);
-      setErrorMessage(isSilentAutoLoad ? null : `No order found with ID "${rawClean}".`);
+      if (!isSilentAutoLoad) {
+        setErrorMessage(`No order found with ID "${rawClean}".`);
+      }
       return;
     }
 
-    setIsLoading(true);
-    setErrorMessage(null);
+    if (!isSilentAutoLoad) {
+      setIsLoading(true);
+      setErrorMessage(null);
+    }
+
+    const todayStr = getTodayDateString();
+    const ownDeviceToday = getCustomerOwnOrders().map(normalizeOrder);
 
     // 1. Check local customer storage and backend for instant feedback
     const localMatches = await fetchFallbackOrders(rawClean, false);
     if (localMatches.length > 0) {
-      setOrders(localMatches);
-      setExpandedOrders(new Set(localMatches.map((o) => o.orderId)));
-      setIsSearchBoxOpen(false);
+      const todayMatches = localMatches.filter((o) => isOrderFromToday(o, todayStr));
+      const pastMatches = localMatches.filter((o) => !isOrderFromToday(o, todayStr));
+
+      if (todayMatches.length > 0) {
+        setOrders((prev) =>
+          dedupeAndSortNewestFirst(
+            mergeWithExisting ? [...todayMatches, ...ownDeviceToday, ...prev] : [...todayMatches, ...ownDeviceToday]
+          )
+        );
+        setExpandedOrders((prev) => {
+          const s = new Set(prev);
+          todayMatches.forEach((o) => s.add(o.orderId));
+          return s;
+        });
+        setActiveSubTab('today');
+        setIsSearchBoxOpen(false);
+      } else if (isRegisteredUser && pastMatches.length > 0) {
+        setHistoryOrders((prev) => dedupeAndSortNewestFirst([...pastMatches, ...prev]));
+        setExpandedOrders((prev) => {
+          const s = new Set(prev);
+          pastMatches.forEach((o) => s.add(o.orderId));
+          return s;
+        });
+        setActiveSubTab('history');
+        setIsSearchBoxOpen(false);
+      }
       setIsLoading(false);
       setErrorMessage(null);
     }
 
-    // 2. Fetch single exact order document (NO candidate loop)
+    // 2. Fetch single exact order document from Firestore
     try {
       let targetSnap = await guardedGetDoc(doc(db, 'orders', rawClean), 'TrackOrderPage.singleOrder');
       if (!targetSnap.exists() && cleanNoHash && cleanNoHash !== rawClean) {
@@ -693,160 +1023,151 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({
       if (targetSnap.exists()) {
         const data = targetSnap.data();
         const mapped = mapDocToOrder(targetSnap);
-        const isDeletedOrExpired =
-          data.isArchived ||
-          data.archived ||
-          data.status === 'archived' ||
-          data.status === 'completed' ||
-          data.isDeleted ||
-          !isOrderFromToday(mapped);
 
-        if (!isDeletedOrExpired) {
-          setOrders([mapped]);
-          setExpandedOrders(new Set([mapped.orderId]));
-          setIsSearchBoxOpen(false);
-          setIsLoading(false);
-          setErrorMessage(null);
-
-          // Attach real-time Firestore onSnapshot listener to immediately remove if archived/completed/deleted
-          attachRealtimeListenersForOrders([mapped], [rawClean, cleanNoHash]);
-          return;
+        if (!data.isDeleted) {
+          if (isOrderFromToday(mapped, todayStr)) {
+            setOrders((prev) => {
+              const merged = dedupeAndSortNewestFirst(
+                mergeWithExisting ? [mapped, ...ownDeviceToday, ...prev] : [mapped, ...ownDeviceToday]
+              );
+              attachRealtimeListenersForOrders(merged, [rawClean, cleanNoHash]);
+              return merged;
+            });
+            setExpandedOrders((prev) => new Set([...Array.from(prev), mapped.orderId]));
+            setActiveSubTab('today');
+            setIsSearchBoxOpen(false);
+            setIsLoading(false);
+            setErrorMessage(null);
+            return;
+          } else if (isRegisteredUser) {
+            setHistoryOrders((prev) => dedupeAndSortNewestFirst([mapped, ...prev]));
+            setExpandedOrders((prev) => new Set([...Array.from(prev), mapped.orderId]));
+            setActiveSubTab('history');
+            setIsSearchBoxOpen(false);
+            setIsLoading(false);
+            setErrorMessage(null);
+            return;
+          }
         }
       }
 
-      // If document was not found in Firestore (deleted/archived by Admin or rolled over)
+      // If document was not found in Firestore (deleted by Admin or rolled over)
       purgeOrderFromLocalCache(rawClean, [cleanNoHash]);
-      clearAllActiveListeners();
-      setOrders([]);
       setIsLoading(false);
-      setIsSearchBoxOpen(true);
-      setItemsModalOrder(null);
-      setOrderToCancel(null);
-      if (!isSilentAutoLoad) {
+      if (!isSilentAutoLoad && localMatches.length === 0) {
         setErrorMessage(`No active order found with ID "${rawClean}".`);
-      } else {
-        setErrorMessage(null);
       }
     } catch (e: any) {
       setIsLoading(false);
       if (localMatches.length > 0) {
-        attachRealtimeListenersForOrders(localMatches, [rawClean, cleanNoHash]);
-      } else {
-        setIsSearchBoxOpen(true);
-        if (!isSilentAutoLoad) {
-          setErrorMessage(e?.message || `No order found with ID "${rawClean}".`);
-        }
+        attachRealtimeListenersForOrders(localMatches.filter((o) => isOrderFromToday(o, todayStr)), [
+          rawClean,
+          cleanNoHash,
+        ]);
+      } else if (!isSilentAutoLoad) {
+        setErrorMessage(e?.message || `No order found with ID "${rawClean}".`);
       }
     }
   };
 
-  const subscribeToPhoneOrders = async (rawPhone: string, isSilentAutoLoad = false) => {
-    const cleanPhone = rawPhone.trim().replace(/\D/g, '');
+  const subscribeToPhoneOrders = async (
+    rawPhone: string,
+    isSilentAutoLoad = false,
+    mergeWithExisting = true
+  ) => {
+    const cleanPhone = rawPhone.trim().replace(/\D/g, '').slice(-10);
     if (!cleanPhone || cleanPhone.length < 10) return;
 
-    setIsLoading(true);
-    setErrorMessage(null);
+    if (!isSilentAutoLoad) {
+      setIsLoading(true);
+      setErrorMessage(null);
+    }
+
+    const todayStr = getTodayDateString();
+    const ownDeviceToday = getCustomerOwnOrders().map(normalizeOrder);
 
     // 1. Check local customer storage and backend for instant feedback
     const localMatches = await fetchFallbackOrders(cleanPhone, true);
     if (localMatches.length > 0) {
-      localMatches.sort((a, b) => {
-        const timeA = a.createdAt instanceof Date ? a.createdAt.getTime() : 0;
-        const timeB = b.createdAt instanceof Date ? b.createdAt.getTime() : 0;
-        return timeB - timeA;
-      });
-      setOrders(localMatches);
-      setExpandedOrders(new Set([localMatches[0].orderId]));
-      setIsSearchBoxOpen(false);
+      const todayMatches = localMatches.filter((o) => isOrderFromToday(o, todayStr));
+      const pastMatches = localMatches.filter((o) => !isOrderFromToday(o, todayStr));
+
+      if (todayMatches.length > 0) {
+        setOrders((prev) =>
+          dedupeAndSortNewestFirst(
+            mergeWithExisting ? [...todayMatches, ...ownDeviceToday, ...prev] : [...todayMatches, ...ownDeviceToday]
+          )
+        );
+        setExpandedOrders((prev) => new Set([...Array.from(prev), todayMatches[0].orderId]));
+        setIsSearchBoxOpen(false);
+      }
+      if (isRegisteredUser && pastMatches.length > 0) {
+        setHistoryOrders((prev) => dedupeAndSortNewestFirst([...pastMatches, ...prev]));
+      }
       setIsLoading(false);
       setErrorMessage(null);
     }
 
-    // 2. One-time getDocs query with limit(10)
+    // 2. One-time getDocs query with limit(15)
     try {
       const ordersCol = collection(db, 'orders');
-      const q = query(ordersCol, where('phone', '==', cleanPhone), limit(10));
+      const q = query(ordersCol, where('phone', '==', cleanPhone), limit(15));
       const querySnapshot = await guardedGetDocs(q, 'TrackOrderPage.phoneOrdersOneTime');
 
       setIsLoading(false);
       const deletedSet = getDeletedOrderIds();
-      const todayStr = getTodayDateString();
-      const fetchedOrders: Order[] = [];
+      const fetchedToday: Order[] = [];
+      const fetchedPast: Order[] = [];
 
       if (!querySnapshot.empty) {
         querySnapshot.forEach((docSnap) => {
           const data = docSnap.data();
-          if (
-            data.isArchived ||
-            data.archived ||
-            data.status === 'archived' ||
-            data.status === 'completed' ||
-            data.isDeleted
-          ) {
-            return;
-          }
+          if (data.isDeleted) return;
           const id1 = String(docSnap.id || '').toLowerCase();
           const id2 = String(data.orderId || '').toLowerCase();
           if (deletedSet.has(id1) || deletedSet.has(id2)) return;
           const mapped = mapDocToOrder(docSnap);
-          if (!isOrderFromToday(mapped, todayStr)) return;
-          fetchedOrders.push(mapped);
+          if (isOrderFromToday(mapped, todayStr)) {
+            fetchedToday.push(mapped);
+          } else {
+            fetchedPast.push(mapped);
+          }
         });
       }
 
-      if (fetchedOrders.length === 0) {
-        // Firestore confirmed no active today orders exist for this phone (deleted/archived or expired)
-        purgePhoneOrdersFromLocalCache(cleanPhone);
-        clearAllActiveListeners();
-        setOrders([]);
-        setIsSearchBoxOpen(true);
-        setItemsModalOrder(null);
-        setOrderToCancel(null);
+      if (fetchedToday.length === 0 && (!isRegisteredUser || fetchedPast.length === 0) && localMatches.length === 0) {
         if (!isSilentAutoLoad) {
           setErrorMessage(`No active orders from today found for mobile "${cleanPhone}".`);
-        } else {
-          setErrorMessage(null);
         }
         return;
       }
 
-      // Sort in JavaScript memory
-      fetchedOrders.sort((a, b) => {
-        const timeA = a.createdAt instanceof Date ? a.createdAt.getTime() : 0;
-        const timeB = b.createdAt instanceof Date ? b.createdAt.getTime() : 0;
-        return timeB - timeA;
-      });
-
-      setOrders(fetchedOrders);
-      setIsSearchBoxOpen(false);
-      setErrorMessage(null);
-
-      // Attach live single-doc listeners on ALL active orders for this user so Admin archive/deletions sync immediately
-      attachRealtimeListenersForOrders(fetchedOrders);
-
-      // Auto-expand latest order
-      setExpandedOrders((prev) => {
-        const newSet = new Set(prev);
-        if (fetchedOrders.length >= 1) {
-          newSet.add(fetchedOrders[0].orderId);
-        }
-        if (initialOrderId) {
-          const found = fetchedOrders.find(
-            (o) => o.orderId === initialOrderId || o.id === initialOrderId
+      if (fetchedToday.length > 0) {
+        setOrders((prev) => {
+          const merged = dedupeAndSortNewestFirst(
+            mergeWithExisting ? [...fetchedToday, ...ownDeviceToday, ...prev] : [...fetchedToday, ...ownDeviceToday]
           );
-          if (found) newSet.add(found.orderId);
-        }
-        return newSet;
-      });
+          attachRealtimeListenersForOrders(merged);
+          return merged;
+        });
+        setIsSearchBoxOpen(false);
+        setErrorMessage(null);
+        setExpandedOrders((prev) => {
+          const newSet = new Set(prev);
+          fetchedToday.forEach((o) => newSet.add(o.orderId));
+          return newSet;
+        });
+      }
+
+      if (isRegisteredUser && fetchedPast.length > 0) {
+        setHistoryOrders((prev) => dedupeAndSortNewestFirst([...fetchedPast, ...prev]));
+      }
     } catch (e: any) {
       setIsLoading(false);
       if (localMatches.length > 0) {
-        attachRealtimeListenersForOrders(localMatches);
-      } else {
-        setIsSearchBoxOpen(true);
-        if (!isSilentAutoLoad) {
-          setErrorMessage(e?.message || `No orders found for mobile "${cleanPhone}".`);
-        }
+        attachRealtimeListenersForOrders(localMatches.filter((o) => isOrderFromToday(o, todayStr)));
+      } else if (!isSilentAutoLoad) {
+        setErrorMessage(e?.message || `No orders found for mobile "${cleanPhone}".`);
       }
     }
   };
@@ -861,39 +1182,67 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({
 
     const digitsOnly = queryStr.replace(/\D/g, '');
     if (digitsOnly.length === 10) {
-      await subscribeToPhoneOrders(digitsOnly);
+      await subscribeToPhoneOrders(digitsOnly, false, true);
     } else {
-      await subscribeToSingleOrder(queryStr);
+      await subscribeToSingleOrder(queryStr, false, true);
     }
   };
 
   const handleConfirmCancelRequest = async () => {
     if (!orderToCancel) return;
+    const targetOrder = orderToCancel;
+    const nowIso = new Date().toISOString();
+    const updatedOrder: OrderData = {
+      ...targetOrder,
+      cancellationRequested: true,
+      cancellationStatus: 'requested',
+      cancellationRequestedAt: nowIso,
+    };
+
     try {
       setIsCancelling(true);
       triggerHaptic('medium');
+
+      // 0ms optimistic UI & local storage update
+      updateCustomerStoredOrder(updatedOrder);
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.orderId === targetOrder.orderId || o.id === targetOrder.id ? updatedOrder : o
+        )
+      );
+      setHistoryOrders((prev) =>
+        prev.map((o) =>
+          o.orderId === targetOrder.orderId || o.id === targetOrder.id ? updatedOrder : o
+        )
+      );
+      setSuccessNotice(`Cancellation requested for Order #${targetOrder.orderId}. Restaurant is reviewing.`);
+      setOrderToCancel(null);
+
+      // Sync with Express backend
       try {
-        fetch(`/api/orders/${orderToCancel.id || orderToCancel.orderId}`, {
+        fetch(`/api/orders/${targetOrder.id || targetOrder.orderId}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             cancellationRequested: true,
             cancellationStatus: 'requested',
-            cancellationRequestedAt: new Date().toISOString(),
+            cancellationRequestedAt: nowIso,
           }),
         }).catch(() => {});
       } catch {}
-      const orderDocRef = doc(db, 'orders', orderToCancel.id);
-      await updateDoc(orderDocRef, {
-        cancellationRequested: true,
-        cancellationStatus: 'requested',
-        cancellationRequestedAt: serverTimestamp(),
-      });
-      setSuccessNotice(`Cancellation requested for Order #${orderToCancel.orderId}. Restaurant is reviewing.`);
-      setOrderToCancel(null);
-    } catch (error) {
-      console.error('Error requesting cancellation:', error);
-      setErrorMessage('Failed to send cancellation request. Please try again.');
+
+      // Best-effort Firestore sync (non-fatal if doc is local-only or blocked by rules/quota)
+      if (targetOrder.id && !String(targetOrder.id).startsWith('local-')) {
+        const orderDocRef = doc(db, 'orders', targetOrder.id);
+        await updateDoc(orderDocRef, {
+          cancellationRequested: true,
+          cancellationStatus: 'requested',
+          cancellationRequestedAt: serverTimestamp(),
+          totalAmount: Number(targetOrder.totalAmount) || 0,
+        }).catch(() => {});
+      }
+    } catch {
+      // Optimistic update already applied
     } finally {
       setIsCancelling(false);
     }
@@ -910,30 +1259,99 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({
     }
   };
 
+  const displayedOrders = isRegisteredUser && activeSubTab === 'history' ? historyOrders : orders;
+
   return (
     <div className="max-w-2xl mx-auto px-3 sm:px-6 pt-1 sm:pt-4 pb-8 space-y-3">
-      {/* Top Bar Header */}
-      <div className="flex items-center justify-between bg-white/60 p-1.5 sm:p-2 rounded-full border border-slate-200/70 backdrop-blur-md shadow-2xs mb-3">
-        <button
-          onClick={onBackToMenu}
-          className="inline-flex items-center gap-1.5 px-4 py-2 bg-white hover:bg-slate-50 border border-slate-200/80 rounded-full text-[13px] font-bold text-slate-700 transition-all shadow-sm active:scale-95 cursor-pointer"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          <span>Menu</span>
-        </button>
-
-        {orders.length > 0 && (
+      {/* Top Bar Header Capsule — Single row for Guest, Expanded 2-row with Today & History sub-tabs for Registered Users */}
+      <div
+        className={`bg-white/80 p-2 sm:p-2.5 border border-slate-200/80 backdrop-blur-md shadow-xs mb-3 ${
+          isRegisteredUser ? 'rounded-[28px] space-y-2' : 'rounded-full flex items-center justify-between'
+        }`}
+      >
+        <div className={`flex items-center justify-between gap-2 ${isRegisteredUser ? 'w-full' : 'w-full'}`}>
           <button
-            onClick={() => setIsSearchBoxOpen(!isSearchBoxOpen)}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-[13px] font-bold transition-all shadow-sm active:scale-95 border cursor-pointer ${
-              isSearchBoxOpen
-                ? 'bg-slate-900 text-white border-slate-900'
-                : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200/80'
-            }`}
+            onClick={onBackToMenu}
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-white hover:bg-slate-50 border border-slate-200/80 rounded-full text-[13px] font-bold text-slate-700 transition-all shadow-xs active:scale-95 cursor-pointer"
           >
-            <Search className={`w-4 h-4 ${isSearchBoxOpen ? 'text-white/70' : 'text-slate-400'}`} />
-            <span>{isSearchBoxOpen ? 'Close Search' : 'Track Another'}</span>
+            <ArrowLeft className="w-4 h-4" />
+            <span>Menu</span>
           </button>
+
+          {(orders.length > 0 || historyOrders.length > 0 || isRegisteredUser) && (
+            <button
+              onClick={() => {
+                triggerHaptic('selection');
+                setIsSearchBoxOpen(!isSearchBoxOpen);
+              }}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-[13px] font-bold transition-all shadow-xs active:scale-95 border cursor-pointer ${
+                isSearchBoxOpen
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200/80'
+              }`}
+            >
+              <Search className={`w-4 h-4 ${isSearchBoxOpen ? 'text-white/70' : 'text-slate-400'}`} />
+              <span>{isSearchBoxOpen ? 'Close Search' : 'Track Another'}</span>
+            </button>
+          )}
+        </div>
+
+        {/* Row 2: Registered User Today & History Sub-Tabs */}
+        {isRegisteredUser && (
+          <div className="grid grid-cols-2 gap-1.5 bg-slate-100/90 p-1 rounded-full border border-slate-200/70">
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic('selection');
+                setActiveSubTab('today');
+                setErrorMessage(null);
+              }}
+              className={`py-2 px-4 rounded-full text-[13px] font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                activeSubTab === 'today'
+                  ? 'bg-slate-900 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+              id="track-subtab-today"
+            >
+              <span>Today</span>
+              {orders.length > 0 && (
+                <span
+                  className={`text-[11px] font-mono px-1.5 py-0.2 rounded-full ${
+                    activeSubTab === 'today' ? 'bg-white/20 text-white' : 'bg-slate-200/80 text-slate-700'
+                  }`}
+                >
+                  {orders.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic('selection');
+                setActiveSubTab('history');
+                setIsSearchBoxOpen(false);
+                setErrorMessage(null);
+              }}
+              className={`py-2 px-4 rounded-full text-[13px] font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                activeSubTab === 'history'
+                  ? 'bg-slate-900 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+              id="track-subtab-history"
+            >
+              <span>History</span>
+              {historyOrders.length > 0 && (
+                <span
+                  className={`text-[11px] font-mono px-1.5 py-0.2 rounded-full ${
+                    activeSubTab === 'history' ? 'bg-white/20 text-white' : 'bg-slate-200/80 text-slate-700'
+                  }`}
+                >
+                  {historyOrders.length}
+                </span>
+              )}
+            </button>
+          </div>
         )}
       </div>
 
@@ -953,8 +1371,41 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({
         </div>
       )}
 
-      {/* Search / Track Box (Expands/Collapses or Shows prominently when no order active) */}
-      {(isSearchBoxOpen || orders.length === 0) && (
+      {/* Optional Lock Screen Push Notification Banner (Appears if permission not granted yet) */}
+      {pushNotificationStatus !== 'granted' && orders.length > 0 && !isPushBannerDismissed && (
+        <div className="p-3 bg-amber-50 border border-amber-200/80 rounded-2xl flex items-center justify-between gap-3 shadow-2xs animate-in fade-in slide-in-from-top-1">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+              <Bell className="w-4 h-4 stroke-[2]" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-amber-950 truncate">Lock Screen Alerts</p>
+              <p className="text-[11px] font-medium text-amber-700 truncate">Get updates when app is closed</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleEnablePushAlerts}
+              className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold rounded-full shadow-2xs active:scale-95 transition-all cursor-pointer"
+              id="enable-lock-screen-push-btn"
+            >
+              Enable
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsPushBannerDismissed(true)}
+              className="w-6 h-6 rounded-full text-amber-600 hover:text-amber-800 flex items-center justify-center cursor-pointer"
+              aria-label="Dismiss banner"
+            >
+              <XCircle className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Search / Track Box */}
+      {(isSearchBoxOpen || (!isRegisteredUser && orders.length === 0)) && (
         <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/80 shadow-2xl text-center relative overflow-hidden flex flex-col items-center justify-center mb-6 animate-in slide-in-from-top-4 fade-in duration-300">
           <div className="absolute top-0 left-0 right-0 h-24 bg-gradient-to-b from-slate-50 to-white pointer-events-none" />
           
@@ -1006,9 +1457,21 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({
         </div>
       )}
 
-      {/* Orders List */}
+      {/* Registered User Empty State for Today / History Sub-Tab */}
+      {isRegisteredUser && !isSearchBoxOpen && displayedOrders.length === 0 && (
+        <div className="bg-white rounded-3xl p-8 border border-slate-200/80 shadow-xs text-center flex flex-col items-center justify-center my-4">
+          <div className="w-12 h-12 rounded-full bg-slate-50 text-slate-700 flex items-center justify-center mx-auto mb-3 border border-slate-200/70">
+            <Package className="w-5 h-5" />
+          </div>
+          <h3 className="font-heading font-extrabold text-base text-slate-900">
+            {activeSubTab === 'today' ? 'No Orders Placed Today' : 'No Past Orders in History'}
+          </h3>
+        </div>
+      )}
+
+      {/* Orders List (Stacked Newest on Top, Previous Below) */}
       <div className="space-y-4">
-        {orders
+        {displayedOrders
           .filter((ord) => ord && ord.orderId && Array.isArray(ord.items) && ord.items.length > 0)
           .map((ord) => {
           const isExpanded = expandedOrders.has(ord.orderId);

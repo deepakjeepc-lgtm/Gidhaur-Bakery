@@ -4,6 +4,7 @@ export const ARCHIVE_STORAGE_KEYS = {
   ACTIVE_ORDERS: 'gidhaur_active_orders',
   ARCHIVED_ORDERS: 'gidhaur_orders_history',
   CUSTOMER_OWN_ORDERS: 'gidhaur_customer_device_orders',
+  CUSTOMER_HISTORY_ORDERS: 'gidhaur_customer_history_orders',
   ADMIN_LIVE_CACHE: 'gidhaur_admin_live_orders_cache',
   DELETED_ORDER_IDS: 'gidhaur_deleted_order_ids',
   RECENT_ORDERS: 'gidhaur_recent_orders',
@@ -24,6 +25,7 @@ export function ensureCleanSlateReset(): void {
       return;
     }
     localStorage.removeItem(ARCHIVE_STORAGE_KEYS.CUSTOMER_OWN_ORDERS);
+    localStorage.removeItem(ARCHIVE_STORAGE_KEYS.CUSTOMER_HISTORY_ORDERS);
     localStorage.removeItem(ARCHIVE_STORAGE_KEYS.RECENT_ORDERS);
     localStorage.removeItem(ARCHIVE_STORAGE_KEYS.LEGACY_RECENT_ORDERS);
     localStorage.removeItem(ARCHIVE_STORAGE_KEYS.ACTIVE_ORDERS);
@@ -122,15 +124,64 @@ export function markOrderPermanentlyDeleted(orderId: string, extraIds: string[] 
     [orderId, ...extraIds].forEach((id) => {
       if (id) existing.add(String(id).toLowerCase());
     });
-    const arr = Array.from(existing).slice(-300);
+    const arr = Array.from(existing).slice(-500);
     localStorage.setItem(ARCHIVE_STORAGE_KEYS.DELETED_ORDER_IDS, JSON.stringify(arr));
   } catch {}
 }
 
 /**
- * Returns ONLY orders explicitly placed on this specific customer device today,
- * excluding deleted, archived, completed, or previous-day orders.
- * Never migrates or reads from any shared or admin cache key.
+ * Returns all persistent customer orders stored on this device across dates (for Registered Users' Today & History tabs),
+ * excluding any order deleted by Admin. Sorted newest-first.
+ */
+export function getCustomerHistoryOrders(): any[] {
+  try {
+    ensureCleanSlateReset();
+    const deletedSet = getDeletedOrderIds();
+    const rawHist = localStorage.getItem(ARCHIVE_STORAGE_KEYS.CUSTOMER_HISTORY_ORDERS);
+    if (!rawHist) return [];
+
+    let list: any[] = [];
+    try {
+      const parsed = JSON.parse(rawHist);
+      if (Array.isArray(parsed)) list = parsed;
+    } catch {
+      return [];
+    }
+
+    const valid = list.filter((o) => {
+      if (!o || (!o.orderId && !o.id)) return false;
+      if (!Array.isArray(o.items) || o.items.length === 0) return false;
+      if (o.isDeleted) return false;
+      const idLower = String(o.id || '').toLowerCase();
+      const ordIdLower = String(o.orderId || '').toLowerCase();
+      if ((idLower && deletedSet.has(idLower)) || (ordIdLower && deletedSet.has(ordIdLower))) {
+        return false;
+      }
+      return true;
+    });
+
+    valid.sort((a, b) => {
+      const tA = new Date(a.createdAt || 0).getTime();
+      const tB = new Date(b.createdAt || 0).getTime();
+      return tB - tA;
+    });
+
+    if (valid.length !== list.length) {
+      localStorage.setItem(ARCHIVE_STORAGE_KEYS.CUSTOMER_HISTORY_ORDERS, JSON.stringify(valid));
+    }
+
+    return valid;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Returns ONLY orders explicitly placed on this specific customer device TODAY,
+ * sorted newest-first (latest order on top), excluding Admin-deleted or previous-day orders.
+ * When date changes at midnight, any past-day order in CUSTOMER_OWN_ORDERS is automatically
+ * preserved in Admin Archive and CUSTOMER_HISTORY_ORDERS (for registered users), and purged
+ * from CUSTOMER_OWN_ORDERS so Guest users never see past-day orders.
  */
 export function getCustomerOwnOrders(): any[] {
   try {
@@ -155,27 +206,80 @@ export function getCustomerOwnOrders(): any[] {
       return [];
     }
 
-    // Strict filter: must be explicitly placed on this device, have valid items, be from TODAY, and not be deleted/archived/completed
+    const rolledOverPastOrders: any[] = [];
+
+    // Filter: must be placed on this device, have valid items, not be deleted by Admin, and be from TODAY
     const validTodayOrders = list.filter((o) => {
       if (!o || (!o.orderId && !o.id)) return false;
       if (o.placedOnThisDevice !== true) return false;
       if (!Array.isArray(o.items) || o.items.length === 0) return false;
-      if (
-        o.isArchived ||
-        o.archived ||
-        o.status === 'archived' ||
-        o.status === 'completed' ||
-        o.isDeleted
-      ) {
-        return false;
-      }
+      if (o.isDeleted) return false;
+
       const idLower = String(o.id || '').toLowerCase();
       const ordIdLower = String(o.orderId || '').toLowerCase();
       if ((idLower && deletedSet.has(idLower)) || (ordIdLower && deletedSet.has(ordIdLower))) {
         return false;
       }
-      return isOrderFromToday(o, todayStr);
+
+      if (!isOrderFromToday(o, todayStr)) {
+        rolledOverPastOrders.push(o);
+        return false;
+      }
+      return true;
     });
+
+    // Sort newest first so latest order is always at the top
+    validTodayOrders.sort((a, b) => {
+      const tA = new Date(a.createdAt || 0).getTime();
+      const tB = new Date(b.createdAt || 0).getTime();
+      return tB - tA;
+    });
+
+    // If any order rolled over past midnight, ensure it is archived in Admin Archive & Registered History,
+    // and permanently removed from Guest today list
+    if (rolledOverPastOrders.length > 0) {
+      try {
+        const hist = getCustomerHistoryOrders();
+        const histMap = new Map<string, any>();
+        hist.forEach((h) => histMap.set(String(h.orderId || h.id).toLowerCase(), h));
+        rolledOverPastOrders.forEach((ro) => {
+          const k = String(ro.orderId || ro.id).toLowerCase();
+          if (k && !deletedSet.has(k)) {
+            histMap.set(k, { ...(histMap.get(k) || {}), ...ro, placedOnThisDevice: true });
+          }
+        });
+        const mergedHist = Array.from(histMap.values())
+          .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime())
+          .slice(0, 100);
+        localStorage.setItem(ARCHIVE_STORAGE_KEYS.CUSTOMER_HISTORY_ORDERS, JSON.stringify(mergedHist));
+
+        // Also ensure Admin Archive has a copy of rolled-over orders
+        const rawArc = localStorage.getItem(ARCHIVE_STORAGE_KEYS.ARCHIVED_ORDERS);
+        const arcList: any[] = rawArc ? JSON.parse(rawArc) : [];
+        const arcMap = new Map<string, any>();
+        if (Array.isArray(arcList)) {
+          arcList.forEach((a) => {
+            const k = String(a?.orderId || a?.id || '').toLowerCase();
+            if (k && !deletedSet.has(k)) arcMap.set(k, a);
+          });
+        }
+        rolledOverPastOrders.forEach((ro) => {
+          const k = String(ro.orderId || ro.id).toLowerCase();
+          if (k && !deletedSet.has(k)) {
+            arcMap.set(k, {
+              ...(arcMap.get(k) || {}),
+              ...ro,
+              archivedAt: ro.archivedAt || new Date().toISOString(),
+              isPreviousDayArchive: true,
+            });
+          }
+        });
+        const mergedArc = Array.from(arcMap.values()).sort(
+          (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+        );
+        localStorage.setItem(ARCHIVE_STORAGE_KEYS.ARCHIVED_ORDERS, JSON.stringify(mergedArc));
+      } catch {}
+    }
 
     if (validTodayOrders.length !== list.length) {
       localStorage.setItem(ARCHIVE_STORAGE_KEYS.CUSTOMER_OWN_ORDERS, JSON.stringify(validTodayOrders));
@@ -188,30 +292,103 @@ export function getCustomerOwnOrders(): any[] {
 }
 
 /**
- * Saves an order explicitly placed by the customer on this device.
+ * Saves an order explicitly placed by the customer on this device (newest on top).
+ * Persists to both CUSTOMER_OWN_ORDERS (today's orders) and CUSTOMER_HISTORY_ORDERS (registered user history).
  */
 export function saveCustomerOwnOrder(order: any): void {
   try {
     ensureCleanSlateReset();
-    const existing = getCustomerOwnOrders();
-    const orderId = order.orderId || order.id;
+    const existingToday = getCustomerOwnOrders();
+    const existingHistory = getCustomerHistoryOrders();
+    const orderId = String(order.orderId || order.id || '');
     const enriched = {
       ...order,
       placedOnThisDevice: true,
-      createdAt: order.createdAt || new Date().toISOString()
+      createdAt: order.createdAt instanceof Date ? order.createdAt.toISOString() : (order.createdAt || new Date().toISOString()),
     };
-    const updated = [
+
+    const updatedToday = [
       enriched,
-      ...existing.filter((o) => (o.orderId || o.id) !== orderId && o.id !== order.id)
-    ].slice(0, 15);
-    localStorage.setItem(ARCHIVE_STORAGE_KEYS.CUSTOMER_OWN_ORDERS, JSON.stringify(updated));
+      ...existingToday.filter((o) => String(o.orderId || o.id) !== orderId && String(o.id) !== String(order.id)),
+    ]
+      .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime())
+      .slice(0, 30);
+
+    const updatedHistory = [
+      enriched,
+      ...existingHistory.filter((o) => String(o.orderId || o.id) !== orderId && String(o.id) !== String(order.id)),
+    ]
+      .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime())
+      .slice(0, 100);
+
+    localStorage.setItem(ARCHIVE_STORAGE_KEYS.CUSTOMER_OWN_ORDERS, JSON.stringify(updatedToday));
+    localStorage.setItem(ARCHIVE_STORAGE_KEYS.CUSTOMER_HISTORY_ORDERS, JSON.stringify(updatedHistory));
   } catch (err) {
     console.warn('Error saving customer own order:', err);
   }
 }
 
 /**
- * Purges a specific order from customer device storage (e.g. when archived or deleted by Admin).
+ * Updates an existing order's status/fields in customer local stores so live status updates persist.
+ */
+export function updateCustomerStoredOrder(order: any): void {
+  if (!order || (!order.orderId && !order.id)) return;
+  try {
+    const targetKey = String(order.orderId || order.id).toLowerCase();
+    const deletedSet = getDeletedOrderIds();
+    if (deletedSet.has(targetKey)) return;
+
+    const serialized = {
+      ...order,
+      placedOnThisDevice: true,
+      createdAt: order.createdAt instanceof Date ? order.createdAt.toISOString() : order.createdAt,
+      updatedAt: order.updatedAt instanceof Date ? order.updatedAt.toISOString() : order.updatedAt,
+    };
+
+    // Update in CUSTOMER_OWN_ORDERS if present and from today
+    const rawOwn = localStorage.getItem(ARCHIVE_STORAGE_KEYS.CUSTOMER_OWN_ORDERS);
+    if (rawOwn) {
+      const ownList = JSON.parse(rawOwn);
+      if (Array.isArray(ownList)) {
+        let found = false;
+        const nextOwn = ownList.map((o: any) => {
+          const k1 = String(o?.id || '').toLowerCase();
+          const k2 = String(o?.orderId || '').toLowerCase();
+          if (k1 === targetKey || k2 === targetKey) {
+            found = true;
+            return { ...o, ...serialized, placedOnThisDevice: true };
+          }
+          return o;
+        });
+        if (found) {
+          localStorage.setItem(ARCHIVE_STORAGE_KEYS.CUSTOMER_OWN_ORDERS, JSON.stringify(nextOwn));
+        }
+      }
+    }
+
+    // Update or insert in CUSTOMER_HISTORY_ORDERS
+    const rawHist = localStorage.getItem(ARCHIVE_STORAGE_KEYS.CUSTOMER_HISTORY_ORDERS);
+    const histList: any[] = rawHist ? JSON.parse(rawHist) : [];
+    if (Array.isArray(histList)) {
+      let foundHist = false;
+      const nextHist = histList.map((o: any) => {
+        const k1 = String(o?.id || '').toLowerCase();
+        const k2 = String(o?.orderId || '').toLowerCase();
+        if (k1 === targetKey || k2 === targetKey) {
+          foundHist = true;
+          return { ...o, ...serialized };
+        }
+        return o;
+      });
+      if (foundHist) {
+        localStorage.setItem(ARCHIVE_STORAGE_KEYS.CUSTOMER_HISTORY_ORDERS, JSON.stringify(nextHist));
+      }
+    }
+  } catch {}
+}
+
+/**
+ * Purges a specific order from customer device storage (both Today and History) when deleted by Admin.
  */
 export function removeCustomerOwnOrder(orderId: string, extraIds: string[] = []): void {
   try {
@@ -235,6 +412,7 @@ export function removeCustomerOwnOrder(orderId: string, extraIds: string[] = [])
     };
 
     cleanKey(ARCHIVE_STORAGE_KEYS.CUSTOMER_OWN_ORDERS);
+    cleanKey(ARCHIVE_STORAGE_KEYS.CUSTOMER_HISTORY_ORDERS);
     localStorage.removeItem(ARCHIVE_STORAGE_KEYS.RECENT_ORDERS);
     localStorage.removeItem(ARCHIVE_STORAGE_KEYS.LEGACY_RECENT_ORDERS);
   } catch (err) {
@@ -248,6 +426,7 @@ export function removeCustomerOwnOrder(orderId: string, extraIds: string[] = [])
 export function clearAllTrackingHistory(): void {
   try {
     localStorage.removeItem(ARCHIVE_STORAGE_KEYS.CUSTOMER_OWN_ORDERS);
+    localStorage.removeItem(ARCHIVE_STORAGE_KEYS.CUSTOMER_HISTORY_ORDERS);
     localStorage.removeItem(ARCHIVE_STORAGE_KEYS.RECENT_ORDERS);
     localStorage.removeItem(ARCHIVE_STORAGE_KEYS.LEGACY_RECENT_ORDERS);
     localStorage.removeItem(ARCHIVE_STORAGE_KEYS.ACTIVE_ORDERS);
@@ -561,13 +740,21 @@ export function archiveSingleOrder(order: Order): void {
  * Permanently deletes a single order from history and records a deletion tombstone.
  */
 export function deleteArchivedOrder(orderId: string, extraId?: string): void {
-  markOrderPermanentlyDeleted(orderId, extraId ? [extraId] : []);
-  removeCustomerOwnOrder(orderId, extraId ? [extraId] : []);
+  const extraIds = extraId ? [extraId] : [];
+  markOrderPermanentlyDeleted(orderId, extraIds);
+  removeCustomerOwnOrder(orderId, extraIds);
   const existing = getArchivedOrders();
   const updated = existing.filter(
     (o) => o.id !== orderId && o.orderId !== orderId && (!extraId || (o.id !== extraId && o.orderId !== extraId))
   );
   saveArchivedOrders(updated);
+  try {
+    window.dispatchEvent(
+      new CustomEvent('swadeep_order_removed', {
+        detail: { orderId, id: extraId || orderId, extraIds: [orderId, ...extraIds] },
+      })
+    );
+  } catch {}
 }
 
 /**
@@ -578,9 +765,12 @@ export function clearAllArchivedOrders(): void {
     const existing = getArchivedOrders();
     existing.forEach((o) => {
       markOrderPermanentlyDeleted(o.orderId || o.id, [o.id, o.orderId]);
+      removeCustomerOwnOrder(o.orderId || o.id, [o.id, o.orderId]);
     });
     localStorage.removeItem(ARCHIVE_STORAGE_KEYS.ARCHIVED_ORDERS);
+    localStorage.removeItem(ARCHIVE_STORAGE_KEYS.CUSTOMER_HISTORY_ORDERS);
     window.dispatchEvent(new CustomEvent('gidhaur_order_history_updated', { detail: [] }));
+    window.dispatchEvent(new CustomEvent('gidhaur_tracking_history_cleared'));
   } catch (err) {
     console.warn('Error clearing archived orders:', err);
   }

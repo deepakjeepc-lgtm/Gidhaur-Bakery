@@ -1,6 +1,6 @@
 {
-  "summary":  "Revised implementation plan covering Android top status bar visibility + bottom edge-to-edge full screen (eliminating the bottom home-indicator black strip / \"black patti\"), background & closed-app Web Push + Service Worker notifications for both Customer and Admin (PWA & APK) with zero Firestore read/write spikes, permanent deletion of the AABBCC test product, and order status sync glitch fixes.",
-  "updatedAt":  "2026-10-24T05:39:44.191693218Z",
+  "summary":  "One-Pass Security Gap Fix Plan (Fixes 1–6) with code evidence, exact diffs to apply, items to skip to preserve all flows, and verification plan.",
+  "updatedAt":  "2026-10-30T04:53:39.959552845Z",
   "requestFeedback":  true,
   "userFacing":  true
 }

@@ -61,7 +61,7 @@ export const PreparingStaffManagement = React.memo<PreparingStaffManagementProps
     setName(staff.name);
     setPhone(staff.phone);
     setEmail(staff.email);
-    setPassword(staff.password || 'prep123');
+    setPassword(staff.password || '');
     setRole(staff.role);
     setFormError(null);
     setIsAddModalOpen(true);
@@ -70,7 +70,7 @@ export const PreparingStaffManagement = React.memo<PreparingStaffManagementProps
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !phone.trim() || !email.trim() || !password.trim()) {
-      setFormError('Please fill in Name, Phone, Email, and Password.');
+      setFormError('Please fill in Name, Phone, Login ID/Email, and Password.');
       return;
     }
 
@@ -83,7 +83,7 @@ export const PreparingStaffManagement = React.memo<PreparingStaffManagementProps
           name: name.trim(),
           phone: phone.trim(),
           email: email.trim().toLowerCase(),
-          password: password.trim(),
+          password: password.trim().slice(0, 20),
           role
         });
       } else {
@@ -91,7 +91,7 @@ export const PreparingStaffManagement = React.memo<PreparingStaffManagementProps
           name: name.trim(),
           phone: phone.trim(),
           email: email.trim().toLowerCase(),
-          password: password.trim(),
+          password: password.trim().slice(0, 20),
           role,
           status: 'active'
         });
@@ -124,7 +124,7 @@ export const PreparingStaffManagement = React.memo<PreparingStaffManagementProps
   };
 
   const handleCopyCredentials = (staff: PreparingStaff) => {
-    const text = `Preparing & Packing Staff Login:\nEmail: ${staff.email}\nPassword: ${staff.password || 'prep123'}\nPortal: ${window.location.origin}/preparing`;
+    const text = `Preparing & Packing Staff Login:\nID / Email: ${staff.email}\nPassword: ${staff.password || ''}\nPortal: ${window.location.origin}/#admin`;
     navigator.clipboard.writeText(text);
     setCopiedId(staff.id);
     setTimeout(() => setCopiedId(null), 2500);
@@ -141,82 +141,103 @@ export const PreparingStaffManagement = React.memo<PreparingStaffManagementProps
   return (
     <div className="space-y-4">
       {/* Top Header Bar */}
-      <div className="bg-[#18181B] rounded-sm border border-[#27272A] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="bg-[#FFFFFF] backdrop-blur-none rounded-[16px] border border-[#E5E5EA] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-sm bg-[#0A0A0A] border border-[#27272A] text-[#FF5500] flex items-center justify-center shrink-0">
+          <div className="w-8 h-8 rounded-[8px] bg-[#F2F2F7] border border-[#E5E5EA] text-[#007AFF] flex items-center justify-center shrink-0">
             <PackageCheck className="w-4 h-4" />
           </div>
-          <h2 className="font-bold text-sm uppercase tracking-[-0.02em] text-[#FFFFFF]">
-            PREPARING &amp; PACKING STAFF
+          <h2 className="font-bold text-[16px] tracking-[-0.015em] text-[#1D1D1F]">
+            Preparing &amp; Packing Staff
           </h2>
-          <span className="font-mono text-xs font-bold text-[#FFFFFF] bg-[#0A0A0A] border border-[#27272A] px-2 py-0.5 rounded-sm tabular-nums">
+          <span className="text-[12px] font-semibold text-[#1D1D1F] bg-[#F2F2F7] border border-[#E5E5EA] px-2 py-0.5 rounded-[6px] tabular-nums">
             {staffList.length}
           </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative w-full sm:w-56">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#71717A]" />
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#8E8E93]" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Filter staff, phone, role..."
-              className="w-full pl-8 pr-3 py-1.5 rounded-sm bg-[#0A0A0A] border border-[#27272A] text-xs font-mono text-[#FFFFFF] placeholder:text-[#71717A] focus:outline-none focus:border-[#FFFFFF]"
+              className="w-full pl-8 pr-3 py-1.5 rounded-[8px] bg-[#FFFFFF] border border-[#D1D1D6] focus:border-[#007AFF] focus:ring-2 focus:ring-[#007AFF]/20 font-medium text-[13px] text-[#1D1D1F] placeholder-[#8E8E93] focus:outline-none transition-all"
             />
           </div>
 
           <button
             onClick={handleOpenAdd}
-            className="px-3.5 py-1.5 rounded-sm bg-[#FF5500] hover:bg-[#E04B00] border border-[#FF5500] text-[#FFFFFF] font-mono font-bold text-[11px] uppercase tracking-[0.06em] flex items-center gap-1.5 shrink-0 cursor-pointer"
+            className="bg-[#007AFF] hover:bg-[#0066D6] text-white font-semibold text-[13px] tracking-[-0.01em] px-4 py-1.5 rounded-[8px] shadow-[0_1px_2px_rgba(0,122,255,0.2)] active:scale-[0.98] transition-all flex items-center gap-1.5 shrink-0 cursor-pointer"
           >
-            <Plus className="w-3.5 h-3.5" />
-            <span>ADD STAFF</span>
+            <Plus className="w-3.5 h-3.5 text-white" />
+            <span>Add Staff</span>
           </button>
         </div>
       </div>
 
       {/* Staff Grid */}
       {filteredStaff.length === 0 ? (
-        <div className="bg-[#18181B] rounded-sm border border-[#27272A] p-10 text-center space-y-3">
-          <div className="w-10 h-10 rounded-sm bg-[#0A0A0A] border border-[#27272A] flex items-center justify-center text-[#71717A] mx-auto">
+        <div className="bg-[#FFFFFF] backdrop-blur-none rounded-[16px] border border-[#E5E5EA] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-10 text-center space-y-3">
+          <div className="w-10 h-10 rounded-[10px] bg-[#F2F2F7] border border-[#E5E5EA] flex items-center justify-center text-[#8E8E93] mx-auto">
             <Boxes className="w-5 h-5" />
           </div>
-          <h3 className="font-bold text-[#FFFFFF] text-sm uppercase tracking-[0.06em] font-mono">
-            NO PREPARING STAFF FOUND
+          <h3 className="font-bold text-[#1D1D1F] text-[16px]">
+            No Preparing Staff Found
           </h3>
           <button
             onClick={handleOpenAdd}
-            className="px-4 py-2 rounded-sm bg-[#FF5500] hover:bg-[#E04B00] border border-[#FF5500] text-[#FFFFFF] font-mono font-bold text-[11px] uppercase tracking-[0.06em] cursor-pointer"
+            className="bg-[#007AFF] hover:bg-[#0066D6] text-white font-semibold text-[13px] tracking-[-0.01em] px-4 py-1.5 rounded-[8px] shadow-[0_1px_2px_rgba(0,122,255,0.2)] active:scale-[0.98] transition-all cursor-pointer"
           >
-            + ADD FIRST STAFF
+            + Add First Staff
           </button>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
           {filteredStaff.map((staff) => {
             const isActive = staff.status === 'active';
+            const isPendingFirstLogin = !staff.hasLoggedInOnce;
 
             return (
               <div
                 key={staff.id}
-                className={`bg-[#18181B] rounded-sm border p-4 flex flex-col justify-between ${
+                className={`bg-[#FFFFFF] backdrop-blur-none rounded-[12px] border p-4 flex flex-col justify-between transition-all ${
                   isActive
-                    ? 'border-[#27272A] hover:border-[#3F3F46]'
-                    : 'border-[#27272A] bg-[#121212] opacity-60'
+                    ? 'border-[#E5E5EA] hover:border-[#D1D1D6]'
+                    : 'border-[#E5E5EA] opacity-60'
                 }`}
               >
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-sm bg-[#0A0A0A] border border-[#27272A] flex items-center justify-center text-[#FFFFFF] font-mono font-bold text-xs shrink-0">
+                      <div className="relative w-8 h-8 rounded-[8px] bg-[#F2F2F7] border border-[#E5E5EA] flex items-center justify-center text-[#1D1D1F] font-semibold text-xs shrink-0">
                         {staff.name.slice(0, 2).toUpperCase()}
+                        {isPendingFirstLogin && (
+                          <span
+                            className="absolute -top-1 -right-1 flex h-2.5 w-2.5"
+                            title="Pending first login"
+                          >
+                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#FF9500] opacity-75" />
+                            <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-[#FF9500]" />
+                          </span>
+                        )}
                       </div>
                       <div>
-                        <h4 className="font-bold text-sm text-[#FFFFFF] leading-tight">
-                          {staff.name}
-                        </h4>
-                        <span className="inline-block px-1.5 py-0.5 rounded-sm bg-[#0A0A0A] border border-[#27272A] text-[10px] font-mono font-bold uppercase tracking-[0.06em] text-[#A1A1AA] mt-0.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <h4 className="font-bold text-[16px] tracking-[-0.015em] text-[#1D1D1F] leading-tight">
+                            {staff.name}
+                          </h4>
+                          {isPendingFirstLogin && (
+                            <span
+                              className="inline-flex items-center gap-1 bg-[#FF9500]/10 text-[#C96F00] border border-[#FF9500]/25 text-[12px] font-semibold px-2 py-0.5 rounded-[6px]"
+                              title="Orange dot stays until this ID completes its first login"
+                            >
+                              <span className="w-1.5 h-1.5 rounded-full bg-[#FF9500] animate-pulse" />
+                              <span>New</span>
+                            </span>
+                          )}
+                        </div>
+                        <span className="inline-block px-2 py-0.5 rounded-[6px] bg-[#F2F2F7] border border-[#E5E5EA] text-[12px] font-semibold text-[#1D1D1F] mt-0.5">
                           {staff.role}
                         </span>
                       </div>
@@ -224,70 +245,73 @@ export const PreparingStaffManagement = React.memo<PreparingStaffManagementProps
 
                     <button
                       onClick={() => handleToggleStatus(staff)}
-                      className={`px-2 py-0.5 rounded-sm text-[10px] font-mono font-bold uppercase tracking-[0.06em] flex items-center gap-1 border cursor-pointer ${
+                      className={`px-2.5 py-1 rounded-[6px] text-[13px] font-semibold tracking-[-0.01em] flex items-center gap-1 border cursor-pointer ${
                         isActive
-                          ? 'bg-[#0A0A0A] text-[#10B981] border-[#10B981]/40'
-                          : 'bg-[#0A0A0A] text-[#71717A] border-[#27272A]'
+                          ? 'bg-[#34C759]/10 text-[#248A3D] border-[#34C759]/25'
+                          : 'bg-[#F2F2F7] text-[#48484A] border-[#E5E5EA]'
                       }`}
                     >
-                      <Power className="w-2.5 h-2.5" />
-                      <span>{isActive ? 'ACTIVE' : 'INACTIVE'}</span>
+                      <Power className="w-3 h-3" />
+                      <span>{isActive ? 'Active' : 'Inactive'}</span>
                     </button>
                   </div>
 
-                  <div className="space-y-1.5 bg-[#0A0A0A] p-3 rounded-sm border border-[#27272A] text-xs">
+                  <div className="space-y-1.5 bg-[#F2F2F7] p-3 rounded-[10px] border border-[#E5E5EA] text-xs">
                     <div className="flex items-center justify-between">
-                      <span className="flex items-center gap-1.5 text-[#71717A] text-[10px] uppercase tracking-[0.06em] font-mono">
-                        <Phone className="w-3 h-3" /> Phone
+                      <span className="flex items-center gap-1.5 text-[#1D1D1F] text-[12px] font-semibold">
+                        <Phone className="w-3 h-3 text-[#48484A]" /> Phone
                       </span>
-                      <a href={`tel:${staff.phone}`} className="font-mono font-bold text-[#FFFFFF] hover:underline">
+                      <a href={`tel:${staff.phone}`} className="font-bold text-[13px] text-[#1D1D1F] hover:underline tabular-nums">
                         {staff.phone}
                       </a>
                     </div>
                     <div className="flex items-center justify-between">
-                      <span className="flex items-center gap-1.5 text-[#71717A] text-[10px] uppercase tracking-[0.06em] font-mono">
-                        <Mail className="w-3 h-3" /> Email
+                      <span className="flex items-center gap-1.5 text-[#1D1D1F] text-[12px] font-semibold">
+                        <Mail className="w-3 h-3 text-[#48484A]" /> ID / Email
                       </span>
-                      <span className="font-mono text-[11px] font-semibold text-[#A1A1AA] truncate max-w-[160px]">
-                        {staff.email}
+                      <span className="text-[12px] font-semibold text-[#1D1D1F] truncate max-w-[160px] flex items-center gap-1.5">
+                        {isPendingFirstLogin && (
+                          <span className="w-2 h-2 rounded-full bg-[#FF9500] animate-pulse shrink-0" title="Not logged in yet" />
+                        )}
+                        <span className="truncate">{staff.email}</span>
                       </span>
                     </div>
-                    <div className="flex items-center justify-between pt-1.5 border-t border-[#27272A]">
-                      <span className="flex items-center gap-1.5 text-[#71717A] text-[10px] uppercase tracking-[0.06em] font-mono">
-                        <KeyRound className="w-3 h-3" /> PIN
+                    <div className="flex items-center justify-between pt-1.5 border-t border-[#E5E5EA]">
+                      <span className="flex items-center gap-1.5 text-[#1D1D1F] text-[12px] font-semibold">
+                        <KeyRound className="w-3 h-3 text-[#48484A]" /> PIN
                       </span>
-                      <span className="font-mono text-[11px] font-bold text-[#FFFFFF] bg-[#18181B] px-2 py-0.5 rounded-sm border border-[#27272A]">
-                        {staff.password || 'prep123'}
+                      <span className="text-[12px] font-bold text-[#1D1D1F] bg-[#FFFFFF] px-2 py-0.5 rounded-[6px] border border-[#E5E5EA]">
+                        {staff.password || '••••'}
                       </span>
                     </div>
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between pt-3 mt-3 border-t border-[#27272A] gap-2">
+                <div className="flex items-center justify-between pt-3 mt-3 border-t border-[#E5E5EA] gap-2">
                   <div className="flex items-center gap-1.5">
                     {onDirectViewPrep && (
                       <button
                         onClick={() => onDirectViewPrep(staff)}
-                        className="px-2.5 py-1.5 rounded-sm bg-[#FFFFFF] hover:bg-[#E4E4E7] text-[#0A0A0A] font-mono font-bold text-[10px] uppercase tracking-[0.06em] flex items-center gap-1 cursor-pointer"
+                        className="bg-[#007AFF] hover:bg-[#0066D6] text-white font-semibold text-[13px] tracking-[-0.01em] px-3 py-1.5 rounded-[8px] shadow-[0_1px_2px_rgba(0,122,255,0.2)] active:scale-[0.98] transition-all flex items-center gap-1 cursor-pointer"
                       >
-                        <Eye className="w-3 h-3" />
-                        <span>OPEN PORTAL</span>
+                        <Eye className="w-3.5 h-3.5 text-white" />
+                        <span>Open Portal</span>
                       </button>
                     )}
                     <button
                       onClick={() => handleCopyCredentials(staff)}
-                      className="px-2.5 py-1.5 rounded-sm bg-[#0A0A0A] hover:bg-[#242427] text-[#A1A1AA] hover:text-[#FFFFFF] text-[10px] font-mono font-bold uppercase tracking-[0.06em] border border-[#27272A] flex items-center gap-1 cursor-pointer"
+                      className="bg-[#F2F2F7] hover:bg-[#E5E5EA] text-[#1D1D1F] font-semibold text-[13px] tracking-[-0.01em] px-3 py-1.5 rounded-[8px] border border-[#E5E5EA] active:scale-[0.98] transition-all flex items-center gap-1 cursor-pointer"
                       title="Copy login details"
                     >
                       {copiedId === staff.id ? (
                         <>
-                          <Check className="w-3 h-3 text-[#10B981]" />
-                          <span className="text-[#10B981]">COPIED</span>
+                          <Check className="w-3.5 h-3.5 text-[#248A3D]" />
+                          <span className="text-[#248A3D]">Copied</span>
                         </>
                       ) : (
                         <>
-                          <Copy className="w-3 h-3" />
-                          <span>COPY</span>
+                          <Copy className="w-3.5 h-3.5 text-[#48484A]" />
+                          <span>Copy</span>
                         </>
                       )}
                     </button>
@@ -296,14 +320,14 @@ export const PreparingStaffManagement = React.memo<PreparingStaffManagementProps
                   <div className="flex items-center gap-1">
                     <button
                       onClick={() => handleOpenEdit(staff)}
-                      className="p-1.5 rounded-sm text-[#A1A1AA] hover:text-[#FFFFFF] bg-[#0A0A0A] hover:bg-[#242427] border border-[#27272A] cursor-pointer"
+                      className="p-1.5 rounded-[6px] text-[#48484A] hover:text-[#1D1D1F] hover:bg-[#F2F2F7] font-semibold text-[13px] tracking-[-0.01em] transition-colors cursor-pointer"
                       title="Edit Staff"
                     >
                       <Edit2 className="w-3.5 h-3.5" />
                     </button>
                     <button
                       onClick={() => setDeletingStaff(staff)}
-                      className="p-1.5 rounded-sm text-[#71717A] hover:text-[#EF4444] bg-[#0A0A0A] hover:bg-[#242427] border border-[#27272A] cursor-pointer"
+                      className="text-[#48484A] hover:text-[#FF3B30] hover:bg-[#FF3B30]/10 rounded-[6px] p-1.5 font-semibold text-[13px] tracking-[-0.01em] transition-colors cursor-pointer"
                       title="Delete Staff"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -318,96 +342,97 @@ export const PreparingStaffManagement = React.memo<PreparingStaffManagementProps
 
       {/* Add / Edit Modal */}
       {isAddModalOpen && (
-        <div className="fixed inset-0 z-50 bg-[#0A0A0A]/80 flex items-center justify-center p-4">
-          <div className="bg-[#18181B] max-w-md w-full p-5 rounded-sm border border-[#27272A] space-y-4">
-            <div className="flex items-center justify-between border-b border-[#27272A] pb-3">
+        <div className="fixed inset-0 z-50 bg-black/25 flex items-center justify-center p-4">
+          <div className="bg-[#FFFFFF] backdrop-blur-none max-w-md w-full p-5 rounded-[16px] border border-[#E5E5EA] shadow-[0_12px_32px_rgba(0,0,0,0.12)] space-y-4">
+            <div className="flex items-center justify-between border-b border-[#E5E5EA] pb-3">
               <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-sm bg-[#0A0A0A] border border-[#27272A] text-[#FF5500] flex items-center justify-center">
-                  <PackageCheck className="w-3.5 h-3.5" />
+                <div className="w-8 h-8 rounded-[8px] bg-[#F2F2F7] border border-[#E5E5EA] text-[#007AFF] flex items-center justify-center">
+                  <PackageCheck className="w-4 h-4" />
                 </div>
-                <h3 className="font-bold text-xs uppercase tracking-[0.06em] font-mono text-[#FFFFFF]">
-                  {editingStaff ? 'EDIT PREPARING STAFF' : 'ADD PREPARING STAFF'}
+                <h3 className="font-bold text-[16px] tracking-[-0.015em] text-[#1D1D1F]">
+                  {editingStaff ? 'Edit Preparing Staff' : 'Add Preparing Staff'}
                 </h3>
               </div>
               <button
                 onClick={() => setIsAddModalOpen(false)}
-                className="text-[#71717A] hover:text-[#FFFFFF] p-1 cursor-pointer"
+                className="text-[#48484A] hover:text-[#1D1D1F] p-1 font-semibold text-[13px] tracking-[-0.01em] cursor-pointer"
               >
                 ✕
               </button>
             </div>
 
             {formError && (
-              <div className="p-3 rounded-sm bg-[#0A0A0A] border border-[#EF4444]/40 text-xs font-mono text-[#EF4444] font-bold">
+              <div className="p-3 rounded-[10px] bg-[#FF3B30]/10 border border-[#FF3B30]/25 text-[12px] text-[#D70015] font-semibold">
                 {formError}
               </div>
             )}
 
             <form onSubmit={handleSave} className="space-y-3">
               <div>
-                <label className="block text-[10px] font-mono font-bold uppercase tracking-[0.08em] text-[#A1A1AA] mb-1">
-                  FULL NAME *
+                <label className="block text-[12px] font-semibold text-[#1D1D1F] mb-1">
+                  Full Name *
                 </label>
                 <input
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="e.g. Suresh Verma"
-                  className="w-full px-3 py-2 rounded-sm bg-[#0A0A0A] border border-[#27272A] text-xs text-[#FFFFFF] placeholder:text-[#71717A] focus:outline-none focus:border-[#FFFFFF]"
+                  className="w-full px-3 py-2 rounded-[8px] bg-[#FFFFFF] border border-[#D1D1D6] focus:border-[#007AFF] focus:ring-2 focus:ring-[#007AFF]/20 font-medium text-[13px] text-[#1D1D1F] placeholder:text-[#8E8E93] focus:outline-none"
                   required
                 />
               </div>
 
               <div>
-                <label className="block text-[10px] font-mono font-bold uppercase tracking-[0.08em] text-[#A1A1AA] mb-1">
-                  PHONE NUMBER *
+                <label className="block text-[12px] font-semibold text-[#1D1D1F] mb-1">
+                  Phone Number *
                 </label>
                 <input
                   type="tel"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
                   placeholder="+91 98765 43210"
-                  className="w-full px-3 py-2 rounded-sm bg-[#0A0A0A] border border-[#27272A] text-xs font-mono text-[#FFFFFF] placeholder:text-[#71717A] focus:outline-none focus:border-[#FFFFFF]"
+                  className="w-full px-3 py-2 rounded-[8px] bg-[#FFFFFF] border border-[#D1D1D6] focus:border-[#007AFF] focus:ring-2 focus:ring-[#007AFF]/20 font-medium text-[13px] text-[#1D1D1F] placeholder:text-[#8E8E93] focus:outline-none"
                   required
                 />
               </div>
 
               <div>
-                <label className="block text-[10px] font-mono font-bold uppercase tracking-[0.08em] text-[#A1A1AA] mb-1">
-                  EMAIL ADDRESS (LOGIN ID) *
-                </label>
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="e.g. suresh.prep@gidhaurbakery.com"
-                  className="w-full px-3 py-2 rounded-sm bg-[#0A0A0A] border border-[#27272A] text-xs font-mono text-[#FFFFFF] placeholder:text-[#71717A] focus:outline-none focus:border-[#FFFFFF]"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="block text-[10px] font-mono font-bold uppercase tracking-[0.08em] text-[#A1A1AA] mb-1">
-                  LOGIN PIN / PASSWORD *
+                <label className="block text-[12px] font-semibold text-[#1D1D1F] mb-1">
+                  Login ID / Email *
                 </label>
                 <input
                   type="text"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="prep123"
-                  className="w-full px-3 py-2 rounded-sm bg-[#0A0A0A] border border-[#27272A] text-xs font-mono text-[#FFFFFF] placeholder:text-[#71717A] focus:outline-none focus:border-[#FFFFFF]"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="e.g. prep1 or suresh@gmail.com"
+                  className="w-full px-3 py-2 rounded-[8px] bg-[#FFFFFF] border border-[#D1D1D6] focus:border-[#007AFF] focus:ring-2 focus:ring-[#007AFF]/20 font-medium text-[13px] text-[#1D1D1F] placeholder:text-[#8E8E93] focus:outline-none"
                   required
                 />
               </div>
 
               <div>
-                <label className="block text-[10px] font-mono font-bold uppercase tracking-[0.08em] text-[#A1A1AA] mb-1">
-                  DEPARTMENT ROLE / STATION
+                <label className="block text-[12px] font-semibold text-[#1D1D1F] mb-1">
+                  Login PIN / Password (4–20 Chars) *
+                </label>
+                <input
+                  type="text"
+                  maxLength={20}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter password or PIN"
+                  className="w-full px-3 py-2 rounded-[8px] bg-[#FFFFFF] border border-[#D1D1D6] focus:border-[#007AFF] focus:ring-2 focus:ring-[#007AFF]/20 font-medium text-[13px] text-[#1D1D1F] placeholder:text-[#8E8E93] focus:outline-none"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-[12px] font-semibold text-[#1D1D1F] mb-1">
+                  Department Role / Station
                 </label>
                 <select
                   value={role}
                   onChange={(e) => setRole(e.target.value)}
-                  className="w-full px-3 py-2 rounded-sm bg-[#0A0A0A] border border-[#27272A] text-xs font-mono text-[#FFFFFF] focus:outline-none focus:border-[#FFFFFF]"
+                  className="w-full px-3 py-2 rounded-[8px] bg-[#FFFFFF] border border-[#D1D1D6] focus:border-[#007AFF] focus:ring-2 focus:ring-[#007AFF]/20 font-medium text-[13px] text-[#1D1D1F] focus:outline-none"
                 >
                   <option value="Lead Packer & Props Specialist">Lead Packer &amp; Props Specialist</option>
                   <option value="Party Accessories & Balloons Packer">Party Accessories &amp; Balloons Packer</option>
@@ -416,20 +441,20 @@ export const PreparingStaffManagement = React.memo<PreparingStaffManagementProps
                 </select>
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#27272A]">
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#E5E5EA]">
                 <button
                   type="button"
                   onClick={() => setIsAddModalOpen(false)}
-                  className="px-4 py-2 rounded-sm bg-[#0A0A0A] border border-[#27272A] hover:bg-[#242427] text-[#A1A1AA] hover:text-[#FFFFFF] font-mono font-bold text-[11px] uppercase tracking-[0.06em] cursor-pointer"
+                  className="px-4 py-1.5 rounded-[8px] bg-[#F2F2F7] border border-[#E5E5EA] hover:bg-[#E5E5EA] text-[#1D1D1F] font-semibold text-[13px] tracking-[-0.01em] cursor-pointer"
                 >
-                  CANCEL
+                  Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="px-5 py-2 rounded-sm bg-[#FF5500] hover:bg-[#E04B00] border border-[#FF5500] text-[#FFFFFF] font-mono font-bold text-[11px] uppercase tracking-[0.06em] disabled:opacity-50 cursor-pointer"
+                  className="px-5 py-1.5 rounded-[8px] bg-[#007AFF] hover:bg-[#0066D6] text-white font-semibold text-[13px] tracking-[-0.01em] shadow-[0_1px_2px_rgba(0,122,255,0.2)] disabled:opacity-50 cursor-pointer"
                 >
-                  {isSubmitting ? 'SAVING...' : editingStaff ? 'UPDATE' : 'CREATE'}
+                  {isSubmitting ? 'Saving...' : editingStaff ? 'Update' : 'Create'}
                 </button>
               </div>
             </form>
@@ -439,31 +464,31 @@ export const PreparingStaffManagement = React.memo<PreparingStaffManagementProps
 
       {/* Delete Confirmation Modal */}
       {deletingStaff && (
-        <div className="fixed inset-0 z-50 bg-[#0A0A0A]/80 flex items-center justify-center p-4">
-          <div className="bg-[#18181B] rounded-sm border border-[#27272A] max-w-sm w-full p-5 space-y-4">
+        <div className="fixed inset-0 z-50 bg-black/25 flex items-center justify-center p-4">
+          <div className="bg-[#FFFFFF] backdrop-blur-none rounded-[16px] border border-[#E5E5EA] shadow-[0_12px_32px_rgba(0,0,0,0.12)] max-w-sm w-full p-5 space-y-4">
             <div className="space-y-1">
-              <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#71717A] font-mono block">
-                CONFIRM REMOVAL
+              <span className="text-[12px] font-semibold text-[#48484A] block">
+                Confirm Removal
               </span>
-              <h4 className="font-bold text-sm uppercase tracking-[0.06em] text-[#FFFFFF]">
-                REMOVE {deletingStaff.name}?
+              <h4 className="font-bold text-[16px] tracking-[-0.015em] text-[#1D1D1F]">
+                Remove {deletingStaff.name}?
               </h4>
             </div>
             <div className="flex items-center gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setDeletingStaff(null)}
-                className="flex-1 py-2 rounded-sm text-[11px] font-mono font-bold uppercase tracking-[0.06em] text-[#A1A1AA] hover:text-[#FFFFFF] bg-[#0A0A0A] border border-[#27272A] hover:bg-[#242427] cursor-pointer"
+                className="flex-1 py-2 rounded-[8px] text-[13px] font-semibold tracking-[-0.01em] text-[#1D1D1F] bg-[#F2F2F7] border border-[#E5E5EA] hover:bg-[#E5E5EA] cursor-pointer"
               >
-                CANCEL
+                Cancel
               </button>
               <button
                 type="button"
                 disabled={isDeleting}
                 onClick={handleConfirmDelete}
-                className="flex-1 py-2 rounded-sm text-[11px] font-mono font-bold uppercase tracking-[0.06em] text-[#FFFFFF] bg-[#EF4444] hover:bg-[#DC2626] border border-[#EF4444] cursor-pointer disabled:opacity-50"
+                className="flex-1 py-2 rounded-[8px] text-[13px] font-semibold tracking-[-0.01em] text-white bg-[#FF3B30] hover:bg-[#D70015] cursor-pointer disabled:opacity-50"
               >
-                {isDeleting ? 'DELETING...' : 'DELETE'}
+                {isDeleting ? 'Deleting...' : 'Delete'}
               </button>
             </div>
           </div>

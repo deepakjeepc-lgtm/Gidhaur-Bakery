@@ -234,28 +234,28 @@ export const ProductLinkGroupScreen: React.FC<ProductLinkGroupScreenProps> = mem
   return (
     <div className="space-y-4 pb-20">
       {/* Top Header Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#18181B] border border-[#27272A] rounded-md p-4">
-        <div className="flex items-center gap-4 min-w-0">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#FFFFFF] backdrop-blur-none border border-[#E5E5EA] rounded-[16px] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-4">
+        <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm bg-[#121212] hover:bg-[#242427] border border-[#27272A] hover:border-[#FFFFFF] text-[11px] font-mono font-bold uppercase tracking-[0.06em] text-[#FFFFFF] cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1.5 bg-[#F2F2F7] hover:bg-[#E5E5EA] text-[#1D1D1F] font-semibold text-[13px] tracking-[-0.01em] px-3.5 py-1.5 rounded-[8px] border border-[#E5E5EA] active:scale-[0.98] transition-all cursor-pointer shrink-0"
           >
-            <ArrowLeft className="w-3.5 h-3.5 text-[#A1A1AA]" />
-            <span>BACK</span>
+            <ArrowLeft className="w-3.5 h-3.5 text-[#48484A]" />
+            <span>Back</span>
           </button>
 
-          <h2 className="font-bold text-sm sm:text-base uppercase tracking-[-0.02em] text-[#FFFFFF] truncate">
+          <h2 className="font-bold text-[22px] tracking-[-0.015em] text-[#1D1D1F] truncate">
             Link &amp; Group Products
           </h2>
         </div>
 
-        <div className="hidden sm:flex items-center gap-2 shrink-0 font-mono">
+        <div className="hidden sm:flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={onBack}
             disabled={isSaving}
-            className="px-3.5 py-1.5 rounded-sm border border-[#27272A] bg-[#121212] text-[11px] font-bold uppercase tracking-[0.06em] text-[#A1A1AA] hover:text-[#FFFFFF] hover:bg-[#242427] cursor-pointer disabled:opacity-50"
+            className="bg-[#F2F2F7] hover:bg-[#E5E5EA] text-[#1D1D1F] font-semibold text-[13px] tracking-[-0.01em] px-3.5 py-1.5 rounded-[8px] border border-[#E5E5EA] active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50"
           >
             Cancel
           </button>
@@ -264,9 +264,9 @@ export const ProductLinkGroupScreen: React.FC<ProductLinkGroupScreenProps> = mem
             type="button"
             onClick={handleSaveGroup}
             disabled={isSaving}
-            className="px-4 py-1.5 rounded-sm bg-[#FF5500] hover:bg-[#e04b00] text-[#FFFFFF] text-[11px] font-bold uppercase tracking-[0.06em] flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            className="bg-[#007AFF] hover:bg-[#0066D6] text-white font-semibold text-[13px] tracking-[-0.01em] px-4 py-1.5 rounded-[8px] shadow-[0_1px_2px_rgba(0,122,255,0.2)] active:scale-[0.98] transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
-            <Save className="w-3.5 h-3.5" />
+            <Save className="w-3.5 h-3.5 text-white" />
             <span>
               {isSaving ? 'Saving...' : `Save Group (${selectedProductIds.length})`}
             </span>
@@ -275,21 +275,21 @@ export const ProductLinkGroupScreen: React.FC<ProductLinkGroupScreenProps> = mem
       </div>
 
       {/* Group Switcher Tabs */}
-      <div className="bg-[#18181B] p-3 rounded-md border border-[#27272A] flex items-center gap-1.5 overflow-x-auto no-scrollbar font-mono">
+      <div className="bg-[#FFFFFF] backdrop-blur-none p-3 rounded-[16px] border border-[#E5E5EA] shadow-[0_1px_2px_rgba(0,0,0,0.04)] flex items-center gap-1.5 overflow-x-auto no-scrollbar">
         <button
           type="button"
           onClick={() => handleSelectGroup('new')}
-          className={`px-3 py-1.5 rounded-sm text-[11px] font-bold uppercase tracking-[0.06em] shrink-0 flex items-center gap-1.5 cursor-pointer border ${
+          className={`px-3.5 py-1.5 rounded-[8px] text-[13px] tracking-[-0.01em] shrink-0 flex items-center gap-1.5 cursor-pointer border ${
             activeGroupId === 'new'
-              ? 'bg-[#FFFFFF] text-[#0A0A0A] border-[#FFFFFF]'
-              : 'bg-[#121212] text-[#A1A1AA] border-[#27272A] hover:text-[#FFFFFF] hover:border-[#3F3F46]'
+              ? 'bg-[#007AFF] text-white border-[#007AFF] font-semibold'
+              : 'bg-[#F2F2F7] text-[#48484A] border-[#E5E5EA] hover:text-[#1D1D1F] hover:bg-[#E5E5EA] font-semibold'
           }`}
         >
           <Plus className="w-3.5 h-3.5" />
           <span>New Group</span>
         </button>
 
-        <div className="h-4 w-px bg-[#27272A] shrink-0 mx-1" />
+        <div className="h-4 w-px bg-[#E5E5EA] shrink-0 mx-1" />
 
         {existingGroups.map((g) => {
           const isCurrent = activeGroupId === g.groupId;
@@ -298,17 +298,17 @@ export const ProductLinkGroupScreen: React.FC<ProductLinkGroupScreenProps> = mem
               key={g.groupId}
               type="button"
               onClick={() => handleSelectGroup(g.groupId)}
-              className={`px-3 py-1.5 rounded-sm text-[11px] font-bold uppercase tracking-[0.06em] shrink-0 flex items-center gap-2 cursor-pointer border ${
+              className={`px-3.5 py-1.5 rounded-[8px] text-[13px] tracking-[-0.01em] shrink-0 flex items-center gap-2 cursor-pointer border ${
                 isCurrent
-                  ? 'bg-[#FFFFFF] text-[#0A0A0A] border-[#FFFFFF]'
-                  : 'bg-[#121212] text-[#A1A1AA] border-[#27272A] hover:text-[#FFFFFF] hover:border-[#3F3F46]'
+                  ? 'bg-[#007AFF] text-white border-[#007AFF] font-semibold'
+                  : 'bg-[#F2F2F7] text-[#48484A] border-[#E5E5EA] hover:text-[#1D1D1F] hover:bg-[#E5E5EA] font-semibold'
               }`}
             >
               <Layers className="w-3.5 h-3.5" />
               <span>{g.groupName}</span>
               <span
-                className={`text-[10px] px-1.5 py-0.2 rounded-xs font-mono ${
-                  isCurrent ? 'bg-[#0A0A0A] text-[#FFFFFF]' : 'bg-[#0A0A0A] text-[#A1A1AA] border border-[#27272A]'
+                className={`text-[12px] font-semibold px-1.5 py-0.2 rounded-[5px] ${
+                  isCurrent ? 'bg-white/20 text-white' : 'bg-[#FFFFFF] text-[#1D1D1F] border border-[#E5E5EA]'
                 }`}
               >
                 {g.count}
@@ -319,44 +319,44 @@ export const ProductLinkGroupScreen: React.FC<ProductLinkGroupScreenProps> = mem
       </div>
 
       {statusMessage && (
-        <div className="p-3 rounded-sm bg-[#18181B] border border-[#FF5500] text-[#FFFFFF] text-xs font-mono font-bold flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 text-[#FF5500] shrink-0" />
+        <div className="p-3 rounded-[12px] bg-[#FFFFFF] backdrop-blur-none border border-[#FF9500]/40 text-[#1D1D1F] text-[13px] font-semibold flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 text-[#FF9500] shrink-0" />
           <span>{statusMessage}</span>
         </div>
       )}
 
       {/* 1. Group Name Input Box */}
-      <div className="bg-[#18181B] p-4 sm:p-5 rounded-md border border-[#27272A] space-y-2">
-        <label className="block text-[11px] font-mono font-bold text-[#A1A1AA] uppercase tracking-[0.06em]">
-          GROUP NAME / COLLECTION TITLE *
+      <div className="bg-[#FFFFFF] backdrop-blur-none p-4 sm:p-5 rounded-[16px] border border-[#E5E5EA] shadow-[0_1px_2px_rgba(0,0,0,0.04)] space-y-2">
+        <label className="block text-[12px] font-semibold text-[#1D1D1F]">
+          Group Name / Collection Title *
         </label>
 
         <div className="relative">
-          <Layers className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#71717A]" />
+          <Layers className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#48484A]" />
           <input
             type="text"
             value={groupNameInput}
             onChange={(e) => setGroupNameInput(e.target.value)}
             placeholder="e.g. Red Bull Flavours, Foil Balloon Numbers (0-9)..."
-            className="w-full pl-10 pr-4 py-2.5 rounded-sm bg-[#0A0A0A] border border-[#27272A] focus:border-[#FFFFFF] text-xs sm:text-sm font-mono font-semibold text-[#FFFFFF] placeholder:text-[#71717A] focus:outline-hidden"
+            className="w-full pl-10 pr-4 py-2 rounded-[8px] bg-[#FFFFFF] border border-[#D1D1D6] focus:border-[#007AFF] focus:ring-2 focus:ring-[#007AFF]/20 text-[13px] font-medium text-[#1D1D1F] placeholder-[#8E8E93] focus:outline-none transition-all"
           />
         </div>
       </div>
 
       {/* 2. Selected Products in this Group */}
-      <div className="bg-[#18181B] p-4 sm:p-5 rounded-md border border-[#27272A] space-y-3.5">
-        <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#27272A]">
-          <h3 className="font-mono font-bold text-xs uppercase tracking-[0.06em] text-[#FFFFFF]">
-            LINKED PRODUCTS ({includedProducts.length})
+      <div className="bg-[#FFFFFF] backdrop-blur-none p-4 sm:p-5 rounded-[16px] border border-[#E5E5EA] shadow-[0_1px_2px_rgba(0,0,0,0.04)] space-y-3.5">
+        <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#E5E5EA]">
+          <h3 className="font-bold text-[16px] text-[#1D1D1F] tracking-[-0.015em]">
+            Linked Products ({includedProducts.length})
           </h3>
-          <span className="text-[10px] font-mono font-bold text-[#A1A1AA] bg-[#0A0A0A] px-2 py-0.5 rounded-sm border border-[#27272A] uppercase tracking-[0.06em]">
-            {includedProducts.length} LINKED
+          <span className="text-[12px] font-semibold text-[#248A3D] bg-[#34C759]/10 px-2 py-0.5 rounded-[6px] border border-[#34C759]/25">
+            {includedProducts.length} Linked
           </span>
         </div>
 
         {includedProducts.length === 0 ? (
-          <div className="p-8 rounded-sm border border-dashed border-[#27272A] bg-[#0A0A0A] text-center font-mono">
-            <p className="text-xs font-bold uppercase tracking-[0.06em] text-[#71717A]">
+          <div className="p-8 rounded-[12px] border border-dashed border-[#D1D1D6] bg-[#F2F2F7] text-center">
+            <p className="text-[13px] font-semibold text-[#48484A]">
               No products linked yet
             </p>
           </div>
@@ -365,45 +365,45 @@ export const ProductLinkGroupScreen: React.FC<ProductLinkGroupScreenProps> = mem
             {includedProducts.map((prod) => (
               <div
                 key={prod.id}
-                className="p-3 rounded-sm bg-[#0A0A0A] border border-[#27272A] flex items-center gap-3 relative"
+                className="p-3 rounded-[12px] bg-[#FFFFFF] backdrop-blur-none border border-[#E5E5EA] hover:border-[#D1D1D6] transition-all flex items-center gap-3 relative"
               >
-                <div className="w-14 aspect-[4/3] rounded-sm overflow-hidden bg-[#121212] border border-[#27272A] shrink-0 relative">
+                <div className="w-14 aspect-[4/3] rounded-[8px] overflow-hidden bg-[#F2F2F7] border border-[#E5E5EA] shrink-0 relative">
                   {prod.imageUrl ? (
                     <img
                       src={prod.imageUrl}
                       alt={prod.name}
                       className={`w-full h-full ${
-                        prod.imageFit === 'contain' ? 'object-contain p-0.5 bg-[#121212]' : 'object-cover bg-[#121212]'
+                        prod.imageFit === 'contain' ? 'object-contain p-0.5 bg-[#FFFFFF]' : 'object-cover bg-[#F2F2F7]'
                       }`}
                       referrerPolicy="no-referrer"
                       loading="lazy"
                       decoding="async"
                     />
                   ) : (
-                    <div className="w-full h-full flex items-center justify-center font-mono font-bold text-[#71717A] text-xs">
-                      {prod.name.slice(0, 2).toUpperCase()}
+                    <div className="w-full h-full flex items-center justify-center font-semibold text-[#48484A] text-[12px]">
+                      {prod.name.slice(0, 2)}
                     </div>
                   )}
                 </div>
 
                 <div className="flex-1 min-w-0 space-y-1.5">
                   <div className="flex items-center justify-between gap-1">
-                    <h4 className="font-bold text-xs text-[#FFFFFF] truncate">
+                    <h4 className="font-bold text-[15px] text-[#1D1D1F] tracking-[-0.015em] truncate">
                       {prod.name}
                     </h4>
-                    <span className="font-mono font-bold text-xs text-[#FFFFFF] shrink-0">
+                    <span className="font-bold text-[14px] text-[#1D1D1F] shrink-0">
                       ₹{prod.price}
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-1.5 font-mono">
-                    <Tag className="w-3 h-3 text-[#71717A] shrink-0" />
+                  <div className="flex items-center gap-1.5">
+                    <Tag className="w-3 h-3 text-[#48484A] shrink-0" />
                     <input
                       type="text"
                       value={customLabels[prod.id] ?? prod.groupVariantLabel ?? ''}
                       onChange={(e) => handleLabelChange(prod.id, e.target.value)}
                       placeholder={`Label (e.g. ${prod.name.split(' ')[0]})`}
-                      className="w-full px-2 py-1 rounded-sm bg-[#18181B] border border-[#27272A] focus:border-[#FFFFFF] text-xs font-mono text-[#FFFFFF] placeholder:text-[#71717A] focus:outline-hidden"
+                      className="w-full px-2.5 py-1 rounded-[8px] bg-[#FFFFFF] border border-[#D1D1D6] focus:border-[#007AFF] focus:ring-2 focus:ring-[#007AFF]/20 text-[13px] font-medium text-[#1D1D1F] placeholder-[#8E8E93] focus:outline-none transition-all"
                     />
                   </div>
                 </div>
@@ -411,7 +411,7 @@ export const ProductLinkGroupScreen: React.FC<ProductLinkGroupScreenProps> = mem
                 <button
                   type="button"
                   onClick={() => handleToggleProduct(prod)}
-                  className="w-7 h-7 rounded-sm bg-[#18181B] hover:bg-[#242427] text-[#71717A] hover:text-[#EF4444] flex items-center justify-center cursor-pointer shrink-0 border border-[#27272A]"
+                  className="text-[#48484A] hover:text-[#FF3B30] hover:bg-[#FF3B30]/10 font-semibold text-[13px] tracking-[-0.01em] rounded-[6px] p-1.5 transition-colors flex items-center justify-center cursor-pointer shrink-0"
                   title="Remove from group"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -423,36 +423,36 @@ export const ProductLinkGroupScreen: React.FC<ProductLinkGroupScreenProps> = mem
       </div>
 
       {/* 3. Catalog Products Selector */}
-      <div className="bg-[#18181B] p-4 sm:p-5 rounded-md border border-[#27272A] space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#27272A]">
-          <h3 className="font-mono font-bold text-xs uppercase tracking-[0.06em] text-[#FFFFFF]">
-            SELECT CATALOG ITEMS
+      <div className="bg-[#FFFFFF] backdrop-blur-none p-4 sm:p-5 rounded-[16px] border border-[#E5E5EA] shadow-[0_1px_2px_rgba(0,0,0,0.04)] space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#E5E5EA]">
+          <h3 className="font-bold text-[16px] text-[#1D1D1F] tracking-[-0.015em]">
+            Select Catalog Items
           </h3>
 
-          <div className="relative w-full sm:w-64 shrink-0 font-mono">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[#71717A]" />
+          <div className="relative w-full sm:w-64 shrink-0">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[#48484A]" />
             <input
               type="text"
-              placeholder="FILTER CATALOG ITEMS..."
+              placeholder="Filter catalog items..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-8 pr-3 py-1.5 rounded-sm bg-[#0A0A0A] border border-[#27272A] focus:border-[#FFFFFF] text-xs font-mono text-[#FFFFFF] placeholder:text-[#71717A] focus:outline-hidden"
+              className="w-full pl-8 pr-3 py-1.5 rounded-[8px] bg-[#FFFFFF] border border-[#D1D1D6] focus:border-[#007AFF] focus:ring-2 focus:ring-[#007AFF]/20 text-[13px] font-medium text-[#1D1D1F] placeholder-[#8E8E93] focus:outline-none transition-all"
             />
           </div>
         </div>
 
         {/* Category Filter Strip */}
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1 font-mono">
+        <div className="bg-[#E5E5EA]/70 p-1 rounded-[10px] flex items-center gap-1 overflow-x-auto no-scrollbar">
           <button
             type="button"
             onClick={() => setSelectedCategory('all')}
-            className={`px-3 py-1.5 rounded-sm text-[11px] uppercase tracking-[0.06em] whitespace-nowrap shrink-0 cursor-pointer border ${
+            className={
               selectedCategory === 'all'
-                ? 'bg-[#FFFFFF] text-[#0A0A0A] border-[#FFFFFF] font-bold'
-                : 'bg-[#121212] text-[#A1A1AA] border-[#27272A] hover:text-[#FFFFFF] hover:border-[#3F3F46]'
-            }`}
+                ? 'apple-seg-pill bg-[#FFFFFF] text-[#1D1D1F] font-bold text-[13px] tracking-[-0.01em] px-3.5 py-1 rounded-[7px] shadow-[0_1px_2px_rgba(0,0,0,0.08)] whitespace-nowrap shrink-0 cursor-pointer'
+                : 'text-[#48484A] font-semibold text-[13px] tracking-[-0.01em] px-3.5 py-1 rounded-[7px] hover:text-[#1D1D1F] whitespace-nowrap shrink-0 cursor-pointer'
+            }
           >
-            ALL ({allProducts.length})
+            All ({allProducts.length})
           </button>
           {categories.map((c) => {
             const count = allProducts.filter((p) => p.category === c).length;
@@ -461,11 +461,11 @@ export const ProductLinkGroupScreen: React.FC<ProductLinkGroupScreenProps> = mem
                 key={c}
                 type="button"
                 onClick={() => setSelectedCategory(c)}
-                className={`px-3 py-1.5 rounded-sm text-[11px] uppercase tracking-[0.06em] whitespace-nowrap shrink-0 cursor-pointer border ${
+                className={
                   selectedCategory === c
-                    ? 'bg-[#FFFFFF] text-[#0A0A0A] border-[#FFFFFF] font-bold'
-                    : 'bg-[#121212] text-[#A1A1AA] border-[#27272A] hover:text-[#FFFFFF] hover:border-[#3F3F46]'
-                }`}
+                    ? 'apple-seg-pill bg-[#FFFFFF] text-[#1D1D1F] font-bold text-[13px] tracking-[-0.01em] px-3.5 py-1 rounded-[7px] shadow-[0_1px_2px_rgba(0,0,0,0.08)] whitespace-nowrap shrink-0 cursor-pointer'
+                    : 'text-[#48484A] font-semibold text-[13px] tracking-[-0.01em] px-3.5 py-1 rounded-[7px] hover:text-[#1D1D1F] whitespace-nowrap shrink-0 cursor-pointer'
+                }
               >
                 {c} ({count})
               </button>
@@ -483,61 +483,62 @@ export const ProductLinkGroupScreen: React.FC<ProductLinkGroupScreenProps> = mem
               <div
                 key={prod.id}
                 onClick={() => handleToggleProduct(prod)}
-                className={`p-2.5 rounded-sm border cursor-pointer flex items-center gap-2.5 ${
+                className={`p-3 rounded-[12px] cursor-pointer flex items-center gap-2.5 transition-all ${
                   isSelected
-                    ? 'bg-[#242427] border-[#FFFFFF]'
-                    : 'bg-[#0A0A0A] hover:border-[#3F3F46] border-[#27272A]'
+                    ? 'bg-[#F2F7FF] border-2 border-[#007AFF]'
+                    : 'bg-[#FFFFFF] backdrop-blur-none hover:border-[#D1D1D6] border border-[#E5E5EA]'
                 }`}
               >
-                <div className="w-12 aspect-[4/3] rounded-xs overflow-hidden bg-[#121212] border border-[#27272A] shrink-0 relative">
+                <div className="w-12 aspect-[4/3] rounded-[8px] overflow-hidden bg-[#F2F2F7] border border-[#E5E5EA] shrink-0 relative">
                   {prod.imageUrl ? (
                     <img
                       src={prod.imageUrl}
                       alt={prod.name}
                       className={`w-full h-full ${
-                        prod.imageFit === 'contain' ? 'object-contain p-0.5 bg-[#121212]' : 'object-cover bg-[#121212]'
+                        prod.imageFit === 'contain' ? 'object-contain p-0.5 bg-[#FFFFFF]' : 'object-cover bg-[#F2F2F7]'
                       }`}
                       referrerPolicy="no-referrer"
                       loading="lazy"
                       decoding="async"
                     />
                   ) : (
-                    <div className="w-full h-full flex items-center justify-center font-mono font-bold text-[#71717A] text-[10px]">
-                      {prod.name.slice(0, 2).toUpperCase()}
+                    <div className="w-full h-full flex items-center justify-center font-semibold text-[#48484A] text-[12px]">
+                      {prod.name.slice(0, 2)}
                     </div>
                   )}
                 </div>
 
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center justify-between">
-                    <span className="font-bold text-xs text-[#FFFFFF] truncate">
+                    <span className={`text-[14px] font-bold tracking-[-0.015em] truncate ${isSelected ? 'text-[#007AFF]' : 'text-[#1D1D1F]'}`}>
                       {prod.name}
                     </span>
-                    <span className="font-mono font-bold text-xs text-[#FFFFFF] ml-1 shrink-0">
+                    <span className={`font-bold text-[14px] ml-1 shrink-0 ${isSelected ? 'text-[#007AFF]' : 'text-[#1D1D1F]'}`}>
                       ₹{prod.price}
                     </span>
                   </div>
 
                   <div className="flex items-center gap-1.5 mt-0.5">
-                    <span className="text-[10px] text-[#71717A] font-mono truncate">
+                    <span className="text-[12px] font-semibold text-[#48484A] truncate">
                       {prod.category}
                     </span>
                     {isInOtherGroup && (
-                      <span className="text-[9px] font-mono text-[#FF5500] bg-[#18181B] px-1 rounded-xs border border-[#27272A] truncate max-w-[90px]">
+                      <span className="text-[12px] font-semibold text-[#C96F00] bg-[#FF9500]/10 px-1.5 py-0.2 rounded-[5px] border border-[#FF9500]/25 truncate max-w-[90px]">
                         {prod.groupName || 'Linked'}
                       </span>
                     )}
                   </div>
                 </div>
 
+                {/* Crisp iOS style rounded check badge */}
                 <div
-                  className={`w-5 h-5 rounded-xs flex items-center justify-center shrink-0 ${
+                  className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 transition-all ${
                     isSelected
-                      ? 'bg-[#FFFFFF] text-[#0A0A0A]'
-                      : 'border border-[#3F3F46] bg-[#18181B] text-transparent'
+                      ? 'bg-[#007AFF] text-white shadow-[0_1px_2px_rgba(0,122,255,0.25)]'
+                      : 'border border-[#D1D1D6] bg-[#FFFFFF] text-transparent'
                   }`}
                 >
-                  <Check className="w-3 h-3 stroke-[3]" />
+                  <Check className="w-3 h-3 stroke-[3] text-white" />
                 </div>
               </div>
             );
@@ -546,21 +547,21 @@ export const ProductLinkGroupScreen: React.FC<ProductLinkGroupScreenProps> = mem
       </div>
 
       {/* Bottom Sticky Actions Bar */}
-      <div className="sticky bottom-3 z-20 bg-[#0A0A0A] p-3.5 rounded-md border border-[#27272A] flex flex-col sm:flex-row sm:items-center justify-between gap-3 font-mono">
+      <div className="sticky bottom-3 z-20 bg-[#FFFFFF] backdrop-blur-none p-3.5 rounded-[16px] border border-[#E5E5EA] shadow-[0_4px_16px_rgba(0,0,0,0.06)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           {activeGroupId !== 'new' && (
             <div>
               {isConfirmingDelete ? (
-                <div className="flex flex-col sm:flex-row sm:items-center gap-2 bg-[#18181B] border border-[#27272A] rounded-sm p-2">
-                  <span className="text-xs font-bold text-[#FFFFFF]">
-                    Dissolve "{groupNameInput}"?
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2 bg-[#F2F2F7] border border-[#E5E5EA] rounded-[10px] p-2">
+                  <span className="text-[12px] font-semibold text-[#1D1D1F]">
+                    Dissolve &quot;{groupNameInput}&quot;?
                   </span>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={handleDissolveGroup}
                       disabled={isSaving}
-                      className="px-3 py-1 rounded-sm bg-[#EF4444] hover:bg-[#dc2626] text-[#FFFFFF] text-[11px] font-bold uppercase tracking-[0.06em] cursor-pointer disabled:opacity-50"
+                      className="px-3 py-1 rounded-[6px] bg-[#FF3B30] hover:bg-[#D70015] text-white text-[13px] font-semibold tracking-[-0.01em] cursor-pointer disabled:opacity-50"
                     >
                       {isSaving ? 'Deleting...' : 'Confirm'}
                     </button>
@@ -568,7 +569,7 @@ export const ProductLinkGroupScreen: React.FC<ProductLinkGroupScreenProps> = mem
                       type="button"
                       onClick={() => setIsConfirmingDelete(false)}
                       disabled={isSaving}
-                      className="px-2.5 py-1 rounded-sm bg-[#121212] border border-[#27272A] text-[#A1A1AA] hover:text-[#FFFFFF] text-[11px] font-bold uppercase tracking-[0.06em] cursor-pointer"
+                      className="px-2.5 py-1 rounded-[6px] bg-[#FFFFFF] border border-[#E5E5EA] text-[#1D1D1F] text-[13px] font-semibold tracking-[-0.01em] cursor-pointer"
                     >
                       Cancel
                     </button>
@@ -579,7 +580,7 @@ export const ProductLinkGroupScreen: React.FC<ProductLinkGroupScreenProps> = mem
                   type="button"
                   onClick={() => setIsConfirmingDelete(true)}
                   disabled={isSaving}
-                  className="px-3 py-1.5 rounded-sm text-[11px] font-bold uppercase tracking-[0.06em] text-[#EF4444] border border-[#EF4444]/40 hover:bg-[#EF4444]/10 flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 w-full sm:w-auto"
+                  className="px-3.5 py-1.5 rounded-[8px] text-[13px] font-semibold tracking-[-0.01em] text-[#FF3B30] border border-[#FF3B30]/25 hover:bg-[#FF3B30]/10 flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 w-full sm:w-auto transition-colors"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>Dissolve Group</span>
@@ -594,7 +595,7 @@ export const ProductLinkGroupScreen: React.FC<ProductLinkGroupScreenProps> = mem
             type="button"
             onClick={onBack}
             disabled={isSaving}
-            className="flex-1 sm:flex-initial px-4 py-2 rounded-sm border border-[#27272A] bg-[#18181B] text-[11px] font-bold uppercase tracking-[0.06em] text-[#A1A1AA] hover:text-[#FFFFFF] hover:bg-[#242427] cursor-pointer disabled:opacity-50 text-center"
+            className="flex-1 sm:flex-initial bg-[#F2F2F7] hover:bg-[#E5E5EA] text-[#1D1D1F] font-semibold text-[13px] tracking-[-0.01em] px-4 py-1.5 rounded-[8px] border border-[#E5E5EA] active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50 text-center"
           >
             Cancel
           </button>
@@ -603,9 +604,9 @@ export const ProductLinkGroupScreen: React.FC<ProductLinkGroupScreenProps> = mem
             type="button"
             onClick={handleSaveGroup}
             disabled={isSaving}
-            className="flex-1 sm:flex-initial px-5 py-2 rounded-sm bg-[#FF5500] hover:bg-[#e04b00] text-[#FFFFFF] text-[11px] font-bold uppercase tracking-[0.06em] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 text-center"
+            className="flex-1 sm:flex-initial bg-[#007AFF] hover:bg-[#0066D6] text-white font-semibold text-[13px] tracking-[-0.01em] px-5 py-1.5 rounded-[8px] shadow-[0_1px_2px_rgba(0,122,255,0.2)] active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 text-center"
           >
-            <Save className="w-3.5 h-3.5" />
+            <Save className="w-3.5 h-3.5 text-white" />
             <span>
               {isSaving ? 'Saving...' : `Save Group (${selectedProductIds.length})`}
             </span>

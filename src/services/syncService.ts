@@ -1,11 +1,14 @@
-import { BannerSettings, Order } from '../types';
+import { BannerSettings, Order, Product } from '../types';
 import { applyServerBannerSettings } from './bannerService';
+import { mergeAndReconcileCatalog, saveProductsToIndexedDB } from './productService';
+import { applyServerStaffSnapshot } from './staffService';
 
 type SyncEventHandlers = {
   onBannerSettings?: (settings: BannerSettings) => void;
   onOrdersUpdate?: (orders: Order[]) => void;
   onOrdersDeleted?: (payload: { deletedIds?: string[]; clearAll?: boolean }) => void;
   onSettingsUpdate?: (settings: any) => void;
+  onProductsUpdate?: (products: Product[]) => void;
 };
 
 const subscribers: Set<SyncEventHandlers> = new Set();
@@ -52,6 +55,15 @@ export function initLiveSync(): () => void {
           if (data.settings) {
             subscribers.forEach((s) => s.onSettingsUpdate?.(data.settings));
           }
+          if (data.staff) {
+            applyServerStaffSnapshot(data.staff);
+          }
+          if (Array.isArray(data.products) && data.products.length > 0) {
+            const sanitized = mergeAndReconcileCatalog(data.products as Product[]);
+            saveProductsToIndexedDB(sanitized).catch(() => {});
+            window.dispatchEvent(new CustomEvent('swadeep_products_updated', { detail: sanitized }));
+            subscribers.forEach((s) => s.onProductsUpdate?.(sanitized));
+          }
         } catch (err) {
           console.warn('Error parsing sync init event:', err);
         }
@@ -88,6 +100,21 @@ export function initLiveSync(): () => void {
         }
       });
 
+      // Real-time products & stock broadcast
+      eventSource.addEventListener('products_update', (e: MessageEvent) => {
+        try {
+          const rawProducts = JSON.parse(e.data) as Product[];
+          if (Array.isArray(rawProducts) && rawProducts.length > 0) {
+            const sanitized = mergeAndReconcileCatalog(rawProducts);
+            saveProductsToIndexedDB(sanitized).catch(() => {});
+            window.dispatchEvent(new CustomEvent('swadeep_products_updated', { detail: sanitized }));
+            subscribers.forEach((s) => s.onProductsUpdate?.(sanitized));
+          }
+        } catch (err) {
+          console.warn('Error parsing products_update sync event:', err);
+        }
+      });
+
       // General settings broadcast
       eventSource.addEventListener('settings_update', (e: MessageEvent) => {
         try {
@@ -95,6 +122,16 @@ export function initLiveSync(): () => void {
           subscribers.forEach((s) => s.onSettingsUpdate?.(settings));
         } catch (err) {
           console.warn('Error parsing settings_update sync event:', err);
+        }
+      });
+
+      // Real-time staff & admin accounts broadcast
+      eventSource.addEventListener('staff_update', (e: MessageEvent) => {
+        try {
+          const staffData = JSON.parse(e.data);
+          applyServerStaffSnapshot(staffData);
+        } catch (err) {
+          console.warn('Error parsing staff_update sync event:', err);
         }
       });
 

@@ -13,7 +13,7 @@ export const Footer: React.FC<FooterProps> = ({ onGoToAdmin }) => {
   const fssaiNumber = settings?.fssaiLicenseNumber || '20426191000010';
 
   return (
-    <footer className="w-full mt-10 py-6 px-4 sm:px-6 border-t border-slate-200/70 bg-white/60 backdrop-blur-xs relative z-10">
+    <footer className="w-full mt-6 pt-4 pb-28 sm:pb-10 px-4 sm:px-6 bg-transparent border-none relative z-10">
       <div className="max-w-5xl mx-auto flex flex-col md:flex-row items-center justify-between gap-4 text-xs">
         
         {/* Brand, Timings & Contact */}
@@ -50,7 +50,7 @@ export const Footer: React.FC<FooterProps> = ({ onGoToAdmin }) => {
 
           {/* Official FSSAI Certified Badge */}
           <div
-            className="inline-flex items-center gap-2 px-3 py-1 bg-white rounded-xl border border-slate-200 shadow-2xs select-none"
+            className="inline-flex items-center gap-2 px-3 py-1 bg-white rounded-xl border border-slate-200/80 shadow-2xs select-none"
             title="Food Safety and Standards Authority of India (FSSAI) Registered"
           >
             <span className="font-heading font-black text-[13px] tracking-tight text-sky-800 lowercase">
@@ -72,7 +72,7 @@ export const Footer: React.FC<FooterProps> = ({ onGoToAdmin }) => {
                 triggerHaptic('light');
                 onGoToAdmin();
               }}
-              className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-slate-100/90 hover:bg-slate-200 active:scale-90 text-slate-400 hover:text-slate-800 flex items-center justify-center transition-all cursor-pointer border border-slate-200/80 shadow-2xs"
+              className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-slate-100 active:scale-90 text-slate-400 hover:text-slate-800 flex items-center justify-center transition-all cursor-pointer border border-slate-200/80 shadow-2xs"
               title="Staff & Admin Portal"
               aria-label="Staff & Admin Portal"
               id="footer-admin-lock-btn"
@@ -84,7 +84,7 @@ export const Footer: React.FC<FooterProps> = ({ onGoToAdmin }) => {
       </div>
 
       {/* Clean Copyright & 100% Quality Assurance */}
-      <div className="max-w-5xl mx-auto mt-3.5 pt-2.5 border-t border-slate-100/80 flex flex-col sm:flex-row items-center justify-between gap-1.5 text-[10px] sm:text-[11px] text-slate-400 text-center sm:text-left">
+      <div className="max-w-5xl mx-auto mt-3 pt-2 flex flex-col sm:flex-row items-center justify-between gap-1.5 text-[10px] sm:text-[11px] text-slate-400 text-center sm:text-left">
         <p>© {new Date().getFullYear()} {settings?.restaurantName || 'Gidhaur Bakery'}. All rights reserved.</p>
         <p className="flex items-center gap-1 text-slate-500 font-medium">
           <ShieldCheck className="w-3 h-3 text-emerald-600 inline" />

@@ -1,15 +1,22 @@
+import { doc, serverTimestamp } from 'firebase/firestore';
+import { db, normalizeToFirebaseEmail } from '../firebase/config';
 import {
-  collection,
-  doc,
-  setDoc,
-  updateDoc,
-  deleteDoc,
-  serverTimestamp
-} from 'firebase/firestore';
-import { db } from '../firebase/config';
-import { DeliveryAgent, KitchenStaff, PreparingStaff, RestaurantSettings, StaffSession } from '../types';
-import { guardedGetDoc, guardedGetDocs } from './firestoreReadGuard';
+  DeliveryAgent,
+  KitchenStaff,
+  PreparingStaff,
+  RestaurantSettings,
+  StaffRole,
+  StaffSession,
+} from '../types';
+import { guardedGetDoc } from './firestoreReadGuard';
+import { guardedSetDoc } from './firestoreWriteGuard';
 import { getSessionCached, setSessionCached, invalidateSessionCache } from './sessionCache';
+import {
+  getCachedRegisteredUsers,
+  fetchAllRegisteredUsers,
+  deriveRoleStaffFromRegisteredUsers,
+  CustomerProfileData,
+} from '../components/customerUserHelper';
 
 export const DEFAULT_SETTINGS: RestaurantSettings = {
   enableOnlinePayment: true,
@@ -25,11 +32,12 @@ export const DEFAULT_SETTINGS: RestaurantSettings = {
   homeCardShape: 'rounded',
   websiteTitle: 'Gidhaur Bakery',
   websiteTagline: 'Freshly Baked Every Morning with Premium Love',
-  websiteDescription: 'Order freshly baked artisan cakes, hot pizzas, gourmet burgers, snacks and beverages with lightning-fast delivery in Gidhaur.',
-  faviconUrl: '',
-  searchLogoUrl: '',
-  headerLogoUrl: '',
-  pwaIconUrl: '',
+  websiteDescription:
+    'Order freshly baked artisan cakes, hot pizzas, gourmet burgers, snacks and beverages with lightning-fast delivery in Gidhaur.',
+  faviconUrl: '/assets/aistudio/image_30a8e70a.png',
+  searchLogoUrl: '/assets/aistudio/image_30a8e70a.png',
+  headerLogoUrl: '/assets/aistudio/image_30a8e70a.png',
+  pwaIconUrl: '/assets/aistudio/image_30a8e70a.png',
   freeDeliveryRadiusKm: 5,
   tier1MaxKm: 6,
   tier1Fee: 20,
@@ -37,7 +45,7 @@ export const DEFAULT_SETTINGS: RestaurantSettings = {
   tier2Fee: 20,
   beyondTier2PerKmFee: 0,
   restaurantLat: 25.6127,
-  restaurantLng: 85.1240,
+  restaurantLng: 85.124,
   festivalMode: {
     isEnabled: false,
     activeFestival: 'diwali',
@@ -51,13 +59,23 @@ export const DEFAULT_SETTINGS: RestaurantSettings = {
   senderEmailPassword: '',
   senderName: 'Gidhaur Bakery',
   emailEventToggles: {
-    notifyOrderPlaced: false, // Default false as requested: email starts at confirmed
+    notifyOrderPlaced: false,
     notifyOrderConfirmed: true,
-    notifyKitchenSent: false, // Default false: no email when sent to kitchen
+    notifyKitchenSent: false,
     notifyOutForDelivery: true,
     notifyDelivered: true,
     notifyCancellationAccepted: true,
     notifyCancellationDeclined: true,
+  },
+  rewardRules: {
+    enabled: true,
+    cashbackPercent: 5,
+    welcomeBonusCoins: 50,
+    firstOrderBonusMultiplier: 2,
+    birthdayBonusCoins: 150,
+    minOrderForRedeem: 300,
+    maxRedeemPercent: 30,
+    coinExpiryDays: 90,
   },
 };
 
@@ -65,474 +83,285 @@ export const INITIAL_DELIVERY_AGENTS: DeliveryAgent[] = [];
 export const INITIAL_KITCHEN_STAFF: KitchenStaff[] = [];
 export const INITIAL_PREPARING_STAFF: PreparingStaff[] = [];
 
-// Blacklist of hardcoded demo/dummy staff members that must NEVER be reloaded
-export const HARDCODED_STAFF_IDS = new Set<string>([
-  'agent-1',
-  'agent-2',
-  'chef-1',
-  'chef-2',
-  'prep-1'
-]);
-
-export const HARDCODED_STAFF_EMAILS = new Set<string>([
-  'rahul.rider@gidhaurbakery.com',
-  'rahul.rider@swadeep.com',
-  'amit.rider@gidhaurbakery.com',
-  'amit.rider@swadeep.com',
-  'vikram.chef@gidhaurbakery.com',
-  'vikram.chef@swadeep.com',
-  'neha.chef@gidhaurbakery.com',
-  'neha.chef@swadeep.com',
-  'suresh.prep@gidhaurbakery.com',
-  'suresh.prep@swadeep.com'
-]);
-
-export function isHardcodedStaff(staff: { id?: string; email?: string } | null | undefined): boolean {
-  if (!staff) return false;
-  if (staff.id && HARDCODED_STAFF_IDS.has(staff.id)) return true;
-  if (staff.email && HARDCODED_STAFF_EMAILS.has(staff.email.trim().toLowerCase())) return true;
-  return false;
-}
-
-// Local storage keys for resilient persistence
 const STORAGE_KEYS = {
-  DELIVERY_AGENTS: 'swadeep_delivery_agents',
-  KITCHEN_STAFF: 'swadeep_kitchen_staff',
-  PREPARING_STAFF: 'swadeep_preparing_staff',
   SETTINGS: 'swadeep_restaurant_settings',
   ACTIVE_STAFF_SESSION: 'swadeep_active_staff_session',
-  ADMIN_ACCOUNTS: 'gidhaur_admin_accounts'
 };
 
 export interface AdminAccount {
   id: string;
   name: string;
   email: string;
+  authEmail?: string;
+  firebaseUid?: string;
+  hasLoggedInOnce?: boolean;
+  firstLoginAt?: string;
   password?: string;
   role: 'master_admin' | 'admin' | 'manager';
   phone?: string;
   createdAt: string;
 }
 
-export const INITIAL_ADMIN_ACCOUNTS: AdminAccount[] = [
-  {
-    id: 'admin-master',
-    name: 'Master Admin',
-    email: 'admin@gidhaurbakery.com',
-    password: 'admin123',
-    role: 'master_admin',
-    createdAt: '2026-01-01T00:00:00.000Z'
-  }
-];
+export const INITIAL_ADMIN_ACCOUNTS: AdminAccount[] = [];
 
-export function getLocalAdminAccounts(): AdminAccount[] {
+// Purge any legacy staff localStorage & IndexedDB keys on module load so stale records (e.g. "AMIT") never appear
+function purgeLegacyLocalStaffCache(): void {
+  if (typeof window === 'undefined') return;
   try {
-    const raw = localStorage.getItem(STORAGE_KEYS.ADMIN_ACCOUNTS);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed;
-      }
-    }
+    localStorage.removeItem('swadeep_delivery_agents');
+    localStorage.removeItem('swadeep_delivery_agents_v2');
+    localStorage.removeItem('swadeep_kitchen_staff');
+    localStorage.removeItem('swadeep_kitchen_staff_v1');
+    localStorage.removeItem('swadeep_preparing_staff');
+    localStorage.removeItem('swadeep_preparing_staff_v1');
+    localStorage.removeItem('gidhaur_admin_accounts');
+    invalidateSessionCache('delivery_agents').catch(() => {});
+    invalidateSessionCache('kitchen_staff').catch(() => {});
+    invalidateSessionCache('preparing_staff').catch(() => {});
+    invalidateSessionCache('admin_accounts').catch(() => {});
   } catch {}
-  return INITIAL_ADMIN_ACCOUNTS;
 }
 
-export function saveLocalAdminAccounts(admins: AdminAccount[]): void {
-  try {
-    localStorage.setItem(STORAGE_KEYS.ADMIN_ACCOUNTS, JSON.stringify(admins));
-    window.dispatchEvent(new CustomEvent('gidhaur_admins_updated', { detail: admins }));
-  } catch (err) {
-    console.warn('Could not save admin accounts:', err);
-  }
+purgeLegacyLocalStaffCache();
+
+export function isHardcodedStaff(_staff: { id?: string; email?: string } | null | undefined): boolean {
+  return false;
 }
 
-export async function addAdminAccount(admin: Omit<AdminAccount, 'id' | 'createdAt'>): Promise<AdminAccount> {
-  const current = getLocalAdminAccounts();
-  const newAccount: AdminAccount = {
-    ...admin,
-    id: `admin-${Date.now()}`,
-    createdAt: new Date().toISOString()
-  };
-  const updated = [...current, newAccount];
-  saveLocalAdminAccounts(updated);
-  return newAccount;
-}
-
-export async function updateAdminAccount(id: string, updates: Partial<AdminAccount>): Promise<void> {
-  const current = getLocalAdminAccounts();
-  const updated = current.map((a) => (a.id === id ? { ...a, ...updates } : a));
-  saveLocalAdminAccounts(updated);
-}
-
-export async function deleteAdminAccount(id: string): Promise<boolean> {
-  const current = getLocalAdminAccounts();
-  // Protection: master admin cannot be deleted
-  const target = current.find((a) => a.id === id);
-  if (!target || target.role === 'master_admin' || target.id === 'admin-master') {
-    return false;
-  }
-  const updated = current.filter((a) => a.id !== id);
-  saveLocalAdminAccounts(updated);
-  return true;
-}
-
-// Clean no-op: strictly NO automatic reads or writes on page load
 export async function seedStaffIfEmpty(): Promise<void> {
   return;
 }
 
-// Subscribe to Delivery Agents with 24-hour session cache (NO 180s polling)
-export function subscribeToDeliveryAgents(callback: (agents: DeliveryAgent[]) => void): () => void {
-  // 1. Immediately provide cached data
-  callback(getLocalDeliveryAgents());
-
-  // 2. Listen to local updates
-  const handleUpdate = () => {
-    callback(getLocalDeliveryAgents());
-  };
-  window.addEventListener('swadeep_staff_updated', handleUpdate);
-
-  // 3. Read ONCE per 24h session via IndexedDB (NO interval polling)
-  getSessionCached<DeliveryAgent[]>('delivery_agents', 24 * 60 * 60 * 1000).then((cached) => {
-    if (cached && Array.isArray(cached) && cached.length > 0) {
-      callback(cached);
-      return;
-    }
-    guardedGetDocs(collection(db, 'delivery_agents'), 'staffService.deliveryAgents')
-      .then((snapshot) => {
-        const agents: DeliveryAgent[] = [];
-        snapshot.forEach((d) => {
-          const item = { ...(d.data() as DeliveryAgent), id: d.id };
-          if (!isHardcodedStaff(item)) {
-            agents.push(item);
-          }
-        });
-        localStorage.setItem(STORAGE_KEYS.DELIVERY_AGENTS, JSON.stringify(agents));
-        setSessionCached('delivery_agents', agents);
-        callback(agents);
-      })
-      .catch((error) => {
-        console.warn('Delivery agents fetch note (using local cache):', error?.message || error);
-      });
-  });
-
-  return () => {
-    window.removeEventListener('swadeep_staff_updated', handleUpdate);
-  };
+export async function syncStaffToBackend(): Promise<void> {
+  return;
 }
 
+/**
+ * Resolves live Delivery Riders directly from Registered Users (role === 'rider')
+ */
 export function getLocalDeliveryAgents(): DeliveryAgent[] {
-  try {
-    const data = localStorage.getItem(STORAGE_KEYS.DELIVERY_AGENTS);
-    if (data !== null) {
-      const parsed: DeliveryAgent[] = JSON.parse(data);
-      if (Array.isArray(parsed)) {
-        const cleaned = parsed.filter((a) => !isHardcodedStaff(a));
-        localStorage.setItem(STORAGE_KEYS.DELIVERY_AGENTS, JSON.stringify(cleaned));
-        return cleaned;
-      }
-    }
-    return [];
-  } catch {
-    return [];
-  }
+  return deriveRoleStaffFromRegisteredUsers(getCachedRegisteredUsers()).deliveryAgents;
 }
 
-// Add Delivery Agent
-export async function addDeliveryAgent(agentData: Omit<DeliveryAgent, 'id' | 'createdAt'>): Promise<string> {
-  const id = `agent-${Date.now()}`;
-  const newAgent: DeliveryAgent = {
-    ...agentData,
-    id,
-    status: 'active',
-    activeOrdersCount: 0,
-    totalDeliveredCount: 0,
-    createdAt: new Date().toISOString()
-  };
-
-  try {
-    await setDoc(doc(db, 'delivery_agents', id), {
-      ...newAgent,
-      createdAt: serverTimestamp()
-    });
-  } catch (err) {
-    console.debug('Direct local save for delivery agent:', err);
-  }
-
-  // Update local storage
-  const current = getLocalDeliveryAgents();
-  const updated = [newAgent, ...current.filter((a) => a.id !== id)];
-  localStorage.setItem(STORAGE_KEYS.DELIVERY_AGENTS, JSON.stringify(updated));
-  window.dispatchEvent(new CustomEvent('swadeep_staff_updated'));
-  return id;
-}
-
-// Update Delivery Agent
-export async function updateDeliveryAgent(id: string, updates: Partial<DeliveryAgent>): Promise<void> {
-  try {
-    await updateDoc(doc(db, 'delivery_agents', id), {
-      ...updates,
-      updatedAt: serverTimestamp()
-    });
-  } catch (err) {
-    console.debug('Direct local update for delivery agent:', err);
-  }
-
-  const current = getLocalDeliveryAgents().map((a) => (a.id === id ? { ...a, ...updates } : a));
-  localStorage.setItem(STORAGE_KEYS.DELIVERY_AGENTS, JSON.stringify(current));
-  window.dispatchEvent(new CustomEvent('swadeep_staff_updated'));
-}
-
-// Delete Delivery Agent
-export async function deleteDeliveryAgent(id: string): Promise<void> {
-  try {
-    await deleteDoc(doc(db, 'delivery_agents', id));
-  } catch (err) {
-    console.debug('Direct local delete for delivery agent:', err);
-  }
-
-  const current = getLocalDeliveryAgents().filter((a) => a.id !== id);
-  localStorage.setItem(STORAGE_KEYS.DELIVERY_AGENTS, JSON.stringify(current));
-  window.dispatchEvent(new CustomEvent('swadeep_staff_updated'));
-}
-
-// Subscribe to Kitchen Staff with 24-hour session cache (NO 180s polling)
-export function subscribeToKitchenStaff(callback: (staff: KitchenStaff[]) => void): () => void {
-  // 1. Immediately provide cached data
-  callback(getLocalKitchenStaff());
-
-  // 2. Listen to local updates
-  const handleUpdate = () => {
-    callback(getLocalKitchenStaff());
-  };
-  window.addEventListener('swadeep_staff_updated', handleUpdate);
-
-  // 3. Read ONCE per 24h session via IndexedDB (NO interval polling)
-  getSessionCached<KitchenStaff[]>('kitchen_staff', 24 * 60 * 60 * 1000).then((cached) => {
-    if (cached && Array.isArray(cached) && cached.length > 0) {
-      callback(cached);
-      return;
-    }
-    guardedGetDocs(collection(db, 'kitchen_staff'), 'staffService.kitchenStaff')
-      .then((snapshot) => {
-        const staff: KitchenStaff[] = [];
-        snapshot.forEach((d) => {
-          const item = { ...(d.data() as KitchenStaff), id: d.id };
-          if (!isHardcodedStaff(item)) {
-            staff.push(item);
-          }
-        });
-        localStorage.setItem(STORAGE_KEYS.KITCHEN_STAFF, JSON.stringify(staff));
-        setSessionCached('kitchen_staff', staff);
-        callback(staff);
-      })
-      .catch((error) => {
-        console.warn('Kitchen staff fetch note (using local cache):', error?.message || error);
-      });
-  });
-
-  return () => {
-    window.removeEventListener('swadeep_staff_updated', handleUpdate);
-  };
-}
-
+/**
+ * Resolves live Kitchen Staff directly from Registered Users (role === 'kitchen')
+ */
 export function getLocalKitchenStaff(): KitchenStaff[] {
-  try {
-    const data = localStorage.getItem(STORAGE_KEYS.KITCHEN_STAFF);
-    if (data !== null) {
-      const parsed: KitchenStaff[] = JSON.parse(data);
-      if (Array.isArray(parsed)) {
-        const cleaned = parsed.filter((s) => !isHardcodedStaff(s));
-        localStorage.setItem(STORAGE_KEYS.KITCHEN_STAFF, JSON.stringify(cleaned));
-        return cleaned;
-      }
-    }
-    return [];
-  } catch {
-    return [];
-  }
+  return deriveRoleStaffFromRegisteredUsers(getCachedRegisteredUsers()).kitchenStaff;
 }
 
-// Add Kitchen Staff
-export async function addKitchenStaff(staffData: Omit<KitchenStaff, 'id' | 'createdAt'>): Promise<string> {
-  const id = `chef-${Date.now()}`;
-  const newStaff: KitchenStaff = {
-    ...staffData,
-    id,
-    status: 'active',
-    createdAt: new Date().toISOString()
-  };
-
-  try {
-    await setDoc(doc(db, 'kitchen_staff', id), {
-      ...newStaff,
-      createdAt: serverTimestamp()
-    });
-  } catch (err) {
-    console.debug('Direct local save for kitchen staff:', err);
-  }
-
-  const current = getLocalKitchenStaff();
-  const updated = [newStaff, ...current.filter((s) => s.id !== id)];
-  localStorage.setItem(STORAGE_KEYS.KITCHEN_STAFF, JSON.stringify(updated));
-  window.dispatchEvent(new CustomEvent('swadeep_staff_updated'));
-  return id;
-}
-
-// Update Kitchen Staff
-export async function updateKitchenStaff(id: string, updates: Partial<KitchenStaff>): Promise<void> {
-  try {
-    await updateDoc(doc(db, 'kitchen_staff', id), {
-      ...updates,
-      updatedAt: serverTimestamp()
-    });
-  } catch (err) {
-    console.debug('Direct local update for kitchen staff:', err);
-  }
-
-  const current = getLocalKitchenStaff().map((s) => (s.id === id ? { ...s, ...updates } : s));
-  localStorage.setItem(STORAGE_KEYS.KITCHEN_STAFF, JSON.stringify(current));
-  window.dispatchEvent(new CustomEvent('swadeep_staff_updated'));
-}
-
-// Delete Kitchen Staff
-export async function deleteKitchenStaff(id: string): Promise<void> {
-  try {
-    await deleteDoc(doc(db, 'kitchen_staff', id));
-  } catch (err) {
-    console.debug('Direct local delete for kitchen staff:', err);
-  }
-
-  const current = getLocalKitchenStaff().filter((s) => s.id !== id);
-  localStorage.setItem(STORAGE_KEYS.KITCHEN_STAFF, JSON.stringify(current));
-  window.dispatchEvent(new CustomEvent('swadeep_staff_updated'));
-}
-
-// Subscribe to Preparing Staff (Packing Team) with 24-hour session cache (NO 180s polling)
-export function subscribeToPreparingStaff(callback: (staff: PreparingStaff[]) => void): () => void {
-  // 1. Immediately provide cached data
-  callback(getLocalPreparingStaff());
-
-  // 2. Listen to local updates
-  const handleUpdate = () => {
-    callback(getLocalPreparingStaff());
-  };
-  window.addEventListener('swadeep_staff_updated', handleUpdate);
-
-  // 3. Read ONCE per 24h session via IndexedDB (NO interval polling)
-  getSessionCached<PreparingStaff[]>('preparing_staff', 24 * 60 * 60 * 1000).then((cached) => {
-    if (cached && Array.isArray(cached) && cached.length > 0) {
-      callback(cached);
-      return;
-    }
-    guardedGetDocs(collection(db, 'preparing_staff'), 'staffService.preparingStaff')
-      .then((snapshot) => {
-        const staff: PreparingStaff[] = [];
-        snapshot.forEach((d) => {
-          const item = { ...(d.data() as PreparingStaff), id: d.id };
-          if (!isHardcodedStaff(item)) {
-            staff.push(item);
-          }
-        });
-        localStorage.setItem(STORAGE_KEYS.PREPARING_STAFF, JSON.stringify(staff));
-        setSessionCached('preparing_staff', staff);
-        callback(staff);
-      })
-      .catch((error) => {
-        console.warn('Preparing staff fetch note (using local cache):', error?.message || error);
-      });
-  });
-
-  return () => {
-    window.removeEventListener('swadeep_staff_updated', handleUpdate);
-  };
-}
-
+/**
+ * Resolves live Preparing Staff directly from Registered Users (role === 'prep')
+ */
 export function getLocalPreparingStaff(): PreparingStaff[] {
-  try {
-    const data = localStorage.getItem(STORAGE_KEYS.PREPARING_STAFF);
-    if (data !== null) {
-      const parsed: PreparingStaff[] = JSON.parse(data);
-      if (Array.isArray(parsed)) {
-        const cleaned = parsed.filter((s) => !isHardcodedStaff(s));
-        localStorage.setItem(STORAGE_KEYS.PREPARING_STAFF, JSON.stringify(cleaned));
-        return cleaned;
-      }
-    }
-    return [];
-  } catch {
-    return [];
-  }
+  return deriveRoleStaffFromRegisteredUsers(getCachedRegisteredUsers()).preparingStaff;
 }
 
-// Add Preparing Staff
-export async function addPreparingStaff(staffData: Omit<PreparingStaff, 'id' | 'createdAt'>): Promise<string> {
-  const id = `prep-${Date.now()}`;
-  const newStaff: PreparingStaff = {
-    ...staffData,
-    id,
-    status: 'active',
-    createdAt: new Date().toISOString()
+export function getLocalAdminAccounts(): AdminAccount[] {
+  return [];
+}
+
+/**
+ * Subscribes to Delivery Riders sourced strictly from the User tab (role === 'rider').
+ * Uses in-memory/localStorage cache first (0ms), and only fetches users once if cache is empty.
+ */
+export function subscribeToDeliveryAgents(callback: (agents: DeliveryAgent[]) => void): () => void {
+  const cachedUsers = getCachedRegisteredUsers();
+  callback(deriveRoleStaffFromRegisteredUsers(cachedUsers).deliveryAgents);
+
+  if (cachedUsers.length === 0) {
+    fetchAllRegisteredUsers()
+      .then((users) => {
+        callback(deriveRoleStaffFromRegisteredUsers(users).deliveryAgents);
+      })
+      .catch(() => {});
+  }
+
+  const handleUsersUpdated = (e: Event) => {
+    const detail = (e as CustomEvent<CustomerProfileData[]>).detail;
+    const users = Array.isArray(detail) ? detail : getCachedRegisteredUsers();
+    callback(deriveRoleStaffFromRegisteredUsers(users).deliveryAgents);
   };
 
-  try {
-    await setDoc(doc(db, 'preparing_staff', id), {
-      ...newStaff,
-      createdAt: serverTimestamp()
-    });
-  } catch (err) {
-    console.debug('Direct local save for preparing staff:', err);
-  }
-
-  const current = getLocalPreparingStaff();
-  const updated = [newStaff, ...current.filter((s) => s.id !== id)];
-  localStorage.setItem(STORAGE_KEYS.PREPARING_STAFF, JSON.stringify(updated));
-  window.dispatchEvent(new CustomEvent('swadeep_staff_updated'));
-  return id;
+  window.addEventListener('swadeep_registered_users_updated', handleUsersUpdated);
+  return () => {
+    window.removeEventListener('swadeep_registered_users_updated', handleUsersUpdated);
+  };
 }
 
-// Update Preparing Staff
-export async function updatePreparingStaff(id: string, updates: Partial<PreparingStaff>): Promise<void> {
-  try {
-    await updateDoc(doc(db, 'preparing_staff', id), {
-      ...updates,
-      updatedAt: serverTimestamp()
-    });
-  } catch (err) {
-    console.debug('Direct local update for preparing staff:', err);
+/**
+ * Subscribes to Kitchen Staff sourced strictly from the User tab (role === 'kitchen').
+ */
+export function subscribeToKitchenStaff(callback: (staff: KitchenStaff[]) => void): () => void {
+  const cachedUsers = getCachedRegisteredUsers();
+  callback(deriveRoleStaffFromRegisteredUsers(cachedUsers).kitchenStaff);
+
+  if (cachedUsers.length === 0) {
+    fetchAllRegisteredUsers()
+      .then((users) => {
+        callback(deriveRoleStaffFromRegisteredUsers(users).kitchenStaff);
+      })
+      .catch(() => {});
   }
 
-  const current = getLocalPreparingStaff().map((s) => (s.id === id ? { ...s, ...updates } : s));
-  localStorage.setItem(STORAGE_KEYS.PREPARING_STAFF, JSON.stringify(current));
-  window.dispatchEvent(new CustomEvent('swadeep_staff_updated'));
+  const handleUsersUpdated = (e: Event) => {
+    const detail = (e as CustomEvent<CustomerProfileData[]>).detail;
+    const users = Array.isArray(detail) ? detail : getCachedRegisteredUsers();
+    callback(deriveRoleStaffFromRegisteredUsers(users).kitchenStaff);
+  };
+
+  window.addEventListener('swadeep_registered_users_updated', handleUsersUpdated);
+  return () => {
+    window.removeEventListener('swadeep_registered_users_updated', handleUsersUpdated);
+  };
 }
 
-// Delete Preparing Staff
-export async function deletePreparingStaff(id: string): Promise<void> {
-  try {
-    await deleteDoc(doc(db, 'preparing_staff', id));
-  } catch (err) {
-    console.debug('Direct local delete for preparing staff:', err);
+/**
+ * Subscribes to Preparing Staff sourced strictly from the User tab (role === 'prep').
+ */
+export function subscribeToPreparingStaff(callback: (staff: PreparingStaff[]) => void): () => void {
+  const cachedUsers = getCachedRegisteredUsers();
+  callback(deriveRoleStaffFromRegisteredUsers(cachedUsers).preparingStaff);
+
+  if (cachedUsers.length === 0) {
+    fetchAllRegisteredUsers()
+      .then((users) => {
+        callback(deriveRoleStaffFromRegisteredUsers(users).preparingStaff);
+      })
+      .catch(() => {});
   }
 
-  const current = getLocalPreparingStaff().filter((s) => s.id !== id);
-  localStorage.setItem(STORAGE_KEYS.PREPARING_STAFF, JSON.stringify(current));
-  window.dispatchEvent(new CustomEvent('swadeep_staff_updated'));
+  const handleUsersUpdated = (e: Event) => {
+    const detail = (e as CustomEvent<CustomerProfileData[]>).detail;
+    const users = Array.isArray(detail) ? detail : getCachedRegisteredUsers();
+    callback(deriveRoleStaffFromRegisteredUsers(users).preparingStaff);
+  };
+
+  window.addEventListener('swadeep_registered_users_updated', handleUsersUpdated);
+  return () => {
+    window.removeEventListener('swadeep_registered_users_updated', handleUsersUpdated);
+  };
 }
 
-// Settings (UPI ID etc) with 24-hour session cache (NO 180s polling)
+export function matchesStaffIdentity(
+  record: { id?: string; email?: string; authEmail?: string; phone?: string } | null | undefined,
+  inputId: string
+): boolean {
+  if (!record) return false;
+  const cleanInput = String(inputId || '').trim().toLowerCase();
+  if (!cleanInput) return false;
+  const normInputEmail = normalizeToFirebaseEmail(cleanInput);
+  const recEmail = String(record.email || '').trim().toLowerCase();
+  const recAuthEmail = String(record.authEmail || normalizeToFirebaseEmail(recEmail)).toLowerCase();
+  const recId = String(record.id || '').trim().toLowerCase();
+  const recPhone = String(record.phone || '').replace(/\D/g, '');
+  const inputDigits = cleanInput.replace(/\D/g, '');
+
+  if (recEmail && recEmail === cleanInput) return true;
+  if (recAuthEmail && (recAuthEmail === cleanInput || recAuthEmail === normInputEmail)) return true;
+  if (recEmail && recEmail.split('@')[0] === cleanInput) return true;
+  if (recAuthEmail && recAuthEmail.split('@')[0] === cleanInput.split('@')[0]) return true;
+  if (recId && recId === cleanInput) return true;
+  if (recPhone && inputDigits.length >= 10 && recPhone.slice(-10) === inputDigits.slice(-10)) return true;
+  return false;
+}
+
+export function resolveStaffSessionByIdentity(
+  inputId: string,
+  _inputPassword?: string
+): {
+  session: StaffSession;
+  authEmail: string;
+  hasLoggedInOnce?: boolean;
+  storedPassword?: string;
+} | null {
+  const { deliveryAgents, kitchenStaff, preparingStaff } = deriveRoleStaffFromRegisteredUsers(
+    getCachedRegisteredUsers()
+  );
+
+  const matchedAgent = deliveryAgents.find((a) => matchesStaffIdentity(a, inputId));
+  if (matchedAgent) {
+    return {
+      session: {
+        role: 'delivery',
+        data: {
+          id: matchedAgent.id,
+          name: matchedAgent.name,
+          email: matchedAgent.email,
+          phone: matchedAgent.phone,
+          profilePhoto: matchedAgent.profilePhoto,
+          bannerPhoto: matchedAgent.bannerPhoto,
+          vehicleType: matchedAgent.vehicleType,
+          vehicleNumber: matchedAgent.vehicleNumber,
+        },
+      },
+      authEmail: normalizeToFirebaseEmail(matchedAgent.email),
+      hasLoggedInOnce: true,
+    };
+  }
+
+  const matchedChef = kitchenStaff.find((s) => matchesStaffIdentity(s, inputId));
+  if (matchedChef) {
+    return {
+      session: {
+        role: 'kitchen',
+        data: {
+          id: matchedChef.id,
+          name: matchedChef.name,
+          email: matchedChef.email,
+          phone: matchedChef.phone,
+          profilePhoto: matchedChef.profilePhoto,
+          bannerPhoto: matchedChef.bannerPhoto,
+        },
+      },
+      authEmail: normalizeToFirebaseEmail(matchedChef.email),
+      hasLoggedInOnce: true,
+    };
+  }
+
+  const matchedPrep = preparingStaff.find((s) => matchesStaffIdentity(s, inputId));
+  if (matchedPrep) {
+    return {
+      session: {
+        role: 'preparing',
+        data: {
+          id: matchedPrep.id,
+          name: matchedPrep.name,
+          email: matchedPrep.email,
+          phone: matchedPrep.phone,
+          profilePhoto: matchedPrep.profilePhoto,
+          bannerPhoto: matchedPrep.bannerPhoto,
+        },
+      },
+      authEmail: normalizeToFirebaseEmail(matchedPrep.email),
+      hasLoggedInOnce: true,
+    };
+  }
+
+  return null;
+}
+
+export async function markAccountLoggedInOnce(
+  _role: StaffRole,
+  _accountId: string,
+  _accountEmail: string
+): Promise<void> {
+  return;
+}
+
+export function applyServerStaffSnapshot(_serverStaff: any): void {
+  // No-op: Staff roles are managed exclusively via Registered Users in the User tab
+}
+
+// Settings (UPI ID etc) with 24-hour session cache
 export function subscribeToRestaurantSettings(callback: (settings: RestaurantSettings) => void): () => void {
-  // 1. Immediately provide cached settings
   callback(getLocalRestaurantSettings());
 
-  // 2. Listen to local updates
   const handleUpdate = () => {
     callback(getLocalRestaurantSettings());
   };
   window.addEventListener('swadeep_settings_updated', handleUpdate);
 
-  // 3. Read ONCE per 24h session via IndexedDB (NO interval polling)
   getSessionCached<RestaurantSettings>('restaurant_settings', 24 * 60 * 60 * 1000).then((cached) => {
     if (cached) {
       callback(cached);
@@ -567,26 +396,36 @@ export function getLocalRestaurantSettings(): RestaurantSettings {
 }
 
 export async function saveRestaurantSettings(settings: RestaurantSettings): Promise<void> {
+  const sanitizedSettings: RestaurantSettings = {
+    ...settings,
+    senderEmailPassword: settings.senderEmailPassword ? '••••••••' : '',
+  };
   try {
-    await setDoc(doc(db, 'settings', 'restaurant'), {
-      ...settings,
-      updatedAt: serverTimestamp()
-    });
+    await guardedSetDoc(
+      doc(db, 'settings', 'restaurant'),
+      {
+        ...sanitizedSettings,
+        updatedAt: serverTimestamp(),
+      },
+      undefined,
+      'staffService.saveRestaurantSettings'
+    );
   } catch (err) {
     console.debug('Direct local save for settings:', err);
   }
-  localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(settings));
+  localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(sanitizedSettings));
   invalidateSessionCache('restaurant_settings');
   try {
     window.dispatchEvent(new CustomEvent('swadeep_settings_updated'));
   } catch {}
 }
 
-// Staff Session Management (Rider / Kitchen / Admin)
+// Staff Session Management (Rider / Kitchen / Preparing / Admin)
 export function getSavedStaffSession(): StaffSession | null {
   try {
     const data = localStorage.getItem(STORAGE_KEYS.ACTIVE_STAFF_SESSION);
-    return data ? JSON.parse(data) : null;
+    if (!data) return null;
+    return JSON.parse(data) as StaffSession;
   } catch {
     return null;
   }
@@ -599,15 +438,11 @@ export function saveStaffSession(session: StaffSession | null): void {
     } else {
       localStorage.removeItem(STORAGE_KEYS.ACTIVE_STAFF_SESSION);
     }
-  } catch {
-    // ignore
-  }
+  } catch {}
 }
 
 export function clearStaffSession(): void {
   try {
     localStorage.removeItem(STORAGE_KEYS.ACTIVE_STAFF_SESSION);
-  } catch {
-    // ignore
-  }
+  } catch {}
 }

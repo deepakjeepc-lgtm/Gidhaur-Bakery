@@ -591,7 +591,7 @@
   {
     "id": "6oIudqadAAcJVuBW62g4",
     "category": "Soft Drinks",
-    "lastStockUpdated": "2026-10-09T08:23:50.649Z",
+    "lastStockUpdated": "2026-10-24T06:35:00.000Z",
     "createdAt": {
       "type": "firestore/timestamp/1.0",
       "seconds": 1790624647,
@@ -612,10 +612,10 @@
       "nanoseconds": 245000000
     },
     "isPinnedToFront": false,
-    "available": false,
+    "available": true,
     "imageFit": "cover",
     "variants": [],
-    "stockQuantity": 0,
+    "stockQuantity": 25,
     "description": "",
     "price": 40,
     "name": "FANTA Orange",

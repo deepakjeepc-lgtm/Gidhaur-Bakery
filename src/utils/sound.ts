@@ -308,9 +308,11 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
   return outputArray;
 }
 
-// Synchronize state with Service Worker so background sync & APK WebViews know active orders & admin mode
+// Synchronize state with Service Worker so background sync & APK WebViews know active orders & role mode
 export async function syncServiceWorkerNotificationState(state: {
   isAdminDevice?: boolean;
+  staffRole?: 'admin' | 'kitchen' | 'preparing' | 'delivery' | '';
+  staffId?: string;
   trackedOrderIds?: string[];
   adminNotifiedIds?: string[];
   customerNotifiedStatuses?: Record<string, string[]>;
@@ -341,60 +343,221 @@ export async function syncServiceWorkerNotificationState(state: {
   } catch {}
 }
 
-// Register device for background Web Push notifications (works even when app is completely closed)
+// Register device for background Web Push notifications (works on iPhone Lock Screen & when PWA is closed)
 export async function registerPushSubscription(
-  role: 'admin' | 'customer',
+  role: 'admin' | 'kitchen' | 'preparing' | 'delivery' | 'customer',
   meta?: {
+    staffId?: string;
+    email?: string;
     orderIds?: string[];
     phone?: string;
     isAdminDevice?: boolean;
+    forceResubscribe?: boolean;
   }
 ): Promise<boolean> {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return false;
 
   try {
-    // 1. Always sync lightweight state with Service Worker first
-    await syncServiceWorkerNotificationState({
-      isAdminDevice: role === 'admin' ? true : meta?.isAdminDevice,
+    // CRITICAL FOR iOS SAFARI / HOME SCREEN PWA:
+    // Request notification permission IMMEDIATELY before any await so the transient user-gesture activation is preserved!
+    if (!('Notification' in window)) return false;
+    let perm = Notification.permission;
+    if (perm === 'default') {
+      try {
+        perm = await Notification.requestPermission();
+      } catch {}
+    }
+    if (perm !== 'granted') return false;
+
+    const isStaffOrAdmin = role !== 'customer';
+    // Sync lightweight state with Service Worker in background
+    syncServiceWorkerNotificationState({
+      isAdminDevice: isStaffOrAdmin ? true : meta?.isAdminDevice,
+      staffRole: isStaffOrAdmin ? role : undefined,
+      staffId: meta?.staffId,
       trackedOrderIds: meta?.orderIds,
-    });
+    }).catch(() => {});
 
-    if (!('PushManager' in window) || !('Notification' in window)) return false;
-    if (Notification.permission !== 'granted') return false;
+    if (!('PushManager' in window)) return false;
 
-    const reg = (await navigator.serviceWorker.getRegistration()) || (await navigator.serviceWorker.ready);
+    let reg = await navigator.serviceWorker.getRegistration();
+    if (!reg) {
+      try {
+        reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+      } catch {}
+    }
+    if (!reg && 'ready' in navigator.serviceWorker) {
+      reg = await navigator.serviceWorker.ready;
+    }
     if (!reg || !reg.pushManager) return false;
 
-    const keyRes = await fetch('/api/push/vapid-public-key');
+    const keyRes = await fetch('/api/push/vapid-public-key', { cache: 'no-store' });
     if (!keyRes.ok) return false;
     const { publicKey } = await keyRes.json();
     if (!publicKey) return false;
 
+    const expectedServerKey = urlBase64ToUint8Array(publicKey);
     let sub = await reg.pushManager.getSubscription();
-    if (!sub) {
-      sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(publicKey),
-      });
+
+    // Verify existing subscription's applicationServerKey matches current server VAPID key byte-for-byte.
+    // If mismatched, APNs (web.push.apple.com) silently rejects pushes with 403 VapidPkHashMismatch!
+    if (sub) {
+      let shouldResubscribe = Boolean(meta?.forceResubscribe);
+      try {
+        const existingKeyBuf = sub.options?.applicationServerKey;
+        if (existingKeyBuf) {
+          const existingBytes = new Uint8Array(existingKeyBuf);
+          if (
+            existingBytes.length !== expectedServerKey.length ||
+            !existingBytes.every((b, idx) => b === expectedServerKey[idx])
+          ) {
+            shouldResubscribe = true;
+          }
+        }
+      } catch {}
+
+      if (shouldResubscribe) {
+        try {
+          await sub.unsubscribe();
+        } catch {}
+        sub = null;
+      }
+    }
+
+    try {
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: expectedServerKey,
+        });
+      }
+    } catch {
+      try {
+        if (sub) await sub.unsubscribe();
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: expectedServerKey,
+        });
+      } catch (subErr) {
+        console.warn('Push re-subscription notice:', subErr);
+      }
     }
 
     if (sub) {
-      await fetch('/api/push/subscribe', {
+      const { getStaffAuthHeaders, saveFirebaseIdToken } = await import('./securityClient');
+      try {
+        const { auth } = await import('../firebase/config');
+        if (auth.currentUser) {
+          const freshToken = await auth.currentUser.getIdToken().catch(() => '');
+          if (freshToken) saveFirebaseIdToken(freshToken);
+        }
+      } catch {}
+
+      const subJson = sub.toJSON ? sub.toJSON() : (sub as any);
+      const res = await fetch('/api/push/subscribe', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getStaffAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
-          subscription: sub.toJSON ? sub.toJSON() : sub,
+          subscription: subJson,
           role,
+          staffId: meta?.staffId || '',
+          email: meta?.email || '',
           orderIds: meta?.orderIds || [],
           phone: meta?.phone || '',
         }),
       });
-      return true;
+
+      // Also persist push subscriptions to Firestore settings/push_subscriptions when Admin is logged in
+      // so Cloud Run server restarts never lose iPhone/Android push subscriptions
+      if (role === 'admin' || meta?.isAdminDevice) {
+        backupPushSubscriptionsToFirestore(subJson, role, meta).catch(() => {});
+      }
+
+      return res.ok;
     }
   } catch (err) {
     console.debug('Web Push subscription note:', err);
   }
   return false;
+}
+
+async function backupPushSubscriptionsToFirestore(
+  latestSub: any,
+  role: 'admin' | 'kitchen' | 'preparing' | 'delivery' | 'customer',
+  meta?: { staffId?: string; email?: string; orderIds?: string[]; phone?: string }
+): Promise<void> {
+  try {
+    const { getStaffAuthHeaders } = await import('./securityClient');
+    const { doc, setDoc } = await import('firebase/firestore');
+    const { db, auth } = await import('../firebase/config');
+    if (!auth.currentUser) return;
+
+    let allSubs: any[] = [];
+    try {
+      const listRes = await fetch('/api/push/subscriptions', {
+        headers: getStaffAuthHeaders(),
+      });
+      if (listRes.ok) {
+        const data = await listRes.json();
+        if (Array.isArray(data?.subscriptions)) {
+          allSubs = data.subscriptions;
+        }
+      }
+    } catch {}
+
+    if (latestSub && latestSub.endpoint && latestSub.keys) {
+      const idx = allSubs.findIndex((s) => s.endpoint === latestSub.endpoint && s.role === role);
+      const record = {
+        endpoint: latestSub.endpoint,
+        keys: latestSub.keys,
+        role,
+        staffId: meta?.staffId || '',
+        email: meta?.email || auth.currentUser.email || '',
+        phone: meta?.phone || '',
+        orderIds: meta?.orderIds || [],
+        updatedAt: new Date().toISOString(),
+      };
+      if (idx >= 0) {
+        allSubs[idx] = { ...allSubs[idx], ...record };
+      } else {
+        allSubs.push(record);
+      }
+    }
+
+    if (allSubs.length > 0) {
+      await setDoc(
+        doc(db, 'settings', 'push_subscriptions'),
+        {
+          subscriptions: allSubs.slice(-200),
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+    }
+  } catch {}
+}
+
+export async function triggerServerTestPush(
+  role: 'admin' | 'kitchen' | 'preparing' | 'delivery' | 'customer' = 'admin',
+  delaySeconds = 4
+): Promise<boolean> {
+  try {
+    const { getStaffAuthHeaders } = await import('./securityClient');
+    let endpoint = '';
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      const sub = await reg?.pushManager?.getSubscription();
+      if (sub?.endpoint) endpoint = sub.endpoint;
+    }
+    const res = await fetch('/api/push/test', {
+      method: 'POST',
+      headers: getStaffAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ role, endpoint, delaySeconds }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 // Request and fire browser notification if allowed (with lock-screen & background Service Worker support)

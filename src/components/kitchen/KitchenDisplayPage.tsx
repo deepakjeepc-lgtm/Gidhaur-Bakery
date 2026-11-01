@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   ChefHat,
   Clock,
@@ -8,18 +8,14 @@ import {
   Volume2,
   VolumeX,
   LogOut,
-  Store,
   Check,
   Phone,
   Search,
   Timer,
-  PackageCheck
+  PackageCheck,
+  ArrowLeft,
 } from 'lucide-react';
-import {
-  doc,
-  updateDoc,
-  serverTimestamp
-} from 'firebase/firestore';
+import { doc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from '../../firebase/config';
 import { subscribeToSharedOrders } from '../../services/orderListenerService';
 import { Order, DeliveryAgent, KitchenStaff } from '../../types';
@@ -28,29 +24,50 @@ import { deductStockForAcceptedOrder } from '../../services/inventoryService';
 import { sendOrderStatusEmail } from '../../services/customerEmailService';
 import { isOrderFromToday } from '../../services/orderArchiveService';
 import { playOrderAlertChime } from '../../utils/sound';
+import { getStaffAuthHeaders } from '../../utils/securityClient';
+import { getCachedRegisteredUsers } from '../customerUserHelper';
+import { getCachedUserPresets } from '../admin/userPresetsHelper';
 import {
   isFoodItem,
   isNonFoodItem,
   getOrderFoodItems,
-  getOrderCategoryClassification
+  getOrderCategoryClassification,
 } from '../../utils/orderCategoryHelper';
 import {
   saveActiveKitchenTab,
   getSavedActiveKitchenTab,
   saveScrollPosition,
-  restoreScrollPosition
+  restoreScrollPosition,
 } from '../../utils/scrollStateStorage';
 
 interface KitchenDisplayPageProps {
-  currentChef: KitchenStaff | { name: string; email: string; role?: string };
+  currentChef:
+    | KitchenStaff
+    | {
+        id?: string;
+        name: string;
+        email: string;
+        phone?: string;
+        role?: string;
+        profilePhoto?: string;
+        bannerPhoto?: string;
+      };
   onLogout: () => void;
   onBackToStore: () => void;
+  isAdminPreview?: boolean;
+  allChefs?: KitchenStaff[];
+  onSwitchChef?: (chef: KitchenStaff) => void;
+  onExitPreview?: () => void;
 }
 
 export const KitchenDisplayPage: React.FC<KitchenDisplayPageProps> = ({
   currentChef,
   onLogout,
-  onBackToStore
+  onBackToStore,
+  isAdminPreview = false,
+  allChefs = [],
+  onSwitchChef,
+  onExitPreview,
 }) => {
   const [orders, setOrders] = useState<Order[]>([]);
   const [deliveryAgents, setDeliveryAgents] = useState<DeliveryAgent[]>([]);
@@ -58,6 +75,36 @@ export const KitchenDisplayPage: React.FC<KitchenDisplayPageProps> = ({
   const [activeTab, setActiveTabState] = useState<'cooking' | 'dispatched' | 'all'>(() =>
     getSavedActiveKitchenTab('cooking')
   );
+
+  // Resolve full profile photo & banner from Registered Users cache in 0ms
+  const resolvedProfile = useMemo(() => {
+    const presets = getCachedUserPresets();
+    const users = getCachedRegisteredUsers();
+    const chefId = (currentChef as any).id;
+    const chefPhone = (currentChef as any).phone;
+    const matched = users.find(
+      (u) =>
+        (chefId && u.uid === chefId) ||
+        (currentChef.email && u.EMAIL?.toLowerCase() === currentChef.email.toLowerCase()) ||
+        (chefPhone && u.PHONE?.replace(/\D/g, '').slice(-10) === chefPhone.replace(/\D/g, '').slice(-10))
+    );
+    const profilePhoto =
+      (currentChef as any).profilePhoto ||
+      matched?.profilePhoto ||
+      presets.profilePhotos[0] ||
+      '';
+    const bannerPhoto =
+      (currentChef as any).bannerPhoto ||
+      matched?.bannerPhoto ||
+      presets.banners[0] ||
+      'linear-gradient(135deg, #FEF3C7 0%, #FCE7F3 50%, #E0F2FE 100%)';
+    const phone = chefPhone || matched?.PHONE || '';
+    return { profilePhoto, bannerPhoto, phone };
+  }, [currentChef]);
+
+  const isGradientBanner =
+    resolvedProfile.bannerPhoto.startsWith('linear-gradient') ||
+    resolvedProfile.bannerPhoto.startsWith('radial-gradient');
 
   const handleTabChange = (newTab: 'cooking' | 'dispatched' | 'all') => {
     if (newTab === activeTab) return;
@@ -69,12 +116,10 @@ export const KitchenDisplayPage: React.FC<KitchenDisplayPageProps> = ({
 
   const setActiveTab = handleTabChange;
 
-  // Restore scroll position on initial load
   useEffect(() => {
     restoreScrollPosition(`kitchen_${activeTab}`, 6);
   }, []);
 
-  // Save scroll on page scroll
   useEffect(() => {
     const onScroll = () => {
       saveScrollPosition(`kitchen_${activeTab}`, window.scrollY);
@@ -86,31 +131,29 @@ export const KitchenDisplayPage: React.FC<KitchenDisplayPageProps> = ({
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Dispatch Modal
   const [selectedOrderForDispatch, setSelectedOrderForDispatch] = useState<Order | null>(null);
   const [selectedAgentId, setSelectedAgentId] = useState<string>('');
   const [isDispatching, setIsDispatching] = useState(false);
-
-  // Checked items checklist state per order
   const [checkedItems, setCheckedItems] = useState<Record<string, boolean>>({});
 
-  // Real-time Orders Sync via Singleton Shared Listener (Strictly today's orders only)
   useEffect(() => {
     const unsubscribe = subscribeToSharedOrders((fetched) => {
       setIsLoading(false);
       setOrders(fetched.filter((o) => isOrderFromToday(o)));
     });
-
     return () => unsubscribe();
   }, []);
 
-  // Real-time Delivery Agents Sync
+  // Live Delivery Riders from User Tab (role === 'rider')
   useEffect(() => {
     const unsub = subscribeToDeliveryAgents((agents) => {
       setDeliveryAgents(agents);
-      const active = agents.filter((a) => a.status === 'active');
-      if (active.length > 0 && !selectedAgentId) {
-        setSelectedAgentId(active[0].id);
+      if (agents.length > 0) {
+        setSelectedAgentId((prev) =>
+          prev && agents.some((a) => a.id === prev) ? prev : agents[0].id
+        );
+      } else {
+        setSelectedAgentId('');
       }
     });
     return () => unsub();
@@ -123,13 +166,20 @@ export const KitchenDisplayPage: React.FC<KitchenDisplayPageProps> = ({
     }
 
     setOrders((prev) =>
-      prev.map((o) => (o.id === orderId || o.orderId === orderId ? { ...o, status: 'preparing' as const, kitchenStatus: 'preparing' as const } : o))
+      prev.map((o) =>
+        o.id === orderId || o.orderId === orderId
+          ? { ...o, status: 'preparing' as const, kitchenStatus: 'preparing' as const }
+          : o
+      )
     );
     try {
       fetch(`/api/orders/${orderId}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getStaffAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
+          orderId: targetOrder?.orderId || orderId,
+          phone: targetOrder?.phone || '',
+          customerName: targetOrder?.customerName || '',
           status: 'preparing',
           kitchenStatus: 'preparing',
           kitchenSentAt: new Date().toISOString(),
@@ -143,7 +193,7 @@ export const KitchenDisplayPage: React.FC<KitchenDisplayPageProps> = ({
         kitchenStatus: 'preparing',
         kitchenSentAt: serverTimestamp(),
         'statusTimestamps.preparing': serverTimestamp(),
-        updatedAt: serverTimestamp()
+        updatedAt: serverTimestamp(),
       });
     } catch (err: any) {
       console.warn('Failed to update cooking status in Firestore (updated locally):', err?.message || err);
@@ -152,9 +202,12 @@ export const KitchenDisplayPage: React.FC<KitchenDisplayPageProps> = ({
 
   const handleOpenDispatchModal = (order: Order) => {
     setSelectedOrderForDispatch(order);
-    const active = deliveryAgents.filter((a) => a.status === 'active');
-    if (active.length > 0) {
-      setSelectedAgentId(active[0].id);
+    if (deliveryAgents.length > 0) {
+      setSelectedAgentId((prev) =>
+        prev && deliveryAgents.some((a) => a.id === prev) ? prev : deliveryAgents[0].id
+      );
+    } else {
+      setSelectedAgentId('');
     }
   };
 
@@ -182,7 +235,6 @@ export const KitchenDisplayPage: React.FC<KitchenDisplayPageProps> = ({
       .map((item, originalIndex) => ({ item, originalIndex }))
       .filter(({ item }) => isFoodItem(item));
 
-    // Ensure food dishes are marked ticked
     const tickedDishes = foodItemsWithIndex.map(
       ({ item }) => item.name || (item as any).product?.name || 'Dish'
     );
@@ -198,8 +250,10 @@ export const KitchenDisplayPage: React.FC<KitchenDisplayPageProps> = ({
     try {
       fetch(`/api/orders/${order.id}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getStaffAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
+          orderId: order.orderId || order.id,
+          phone: order.phone || '',
           kitchenReady: true,
           kitchenStatus: 'ready',
           kitchenTickedItems: tickedDishes,
@@ -213,7 +267,7 @@ export const KitchenDisplayPage: React.FC<KitchenDisplayPageProps> = ({
         kitchenReady: true,
         kitchenStatus: 'ready',
         kitchenTickedItems: tickedDishes,
-        updatedAt: serverTimestamp()
+        updatedAt: serverTimestamp(),
       });
 
       if (soundEnabled) {
@@ -224,17 +278,17 @@ export const KitchenDisplayPage: React.FC<KitchenDisplayPageProps> = ({
     }
   };
 
-  const handleConfirmDispatch = async () => {
+  const handleConfirmDispatch = async (overrideAgent?: DeliveryAgent | null) => {
     if (!selectedOrderForDispatch) return;
 
     setIsDispatching(true);
-    const assignedAgent = deliveryAgents.find((a) => a.id === selectedAgentId);
+    const assignedAgent =
+      overrideAgent !== undefined
+        ? overrideAgent || undefined
+        : deliveryAgents.find((a) => a.id === selectedAgentId);
 
     const allItems = selectedOrderForDispatch.items || [];
-    
-    // Check which items are ticked:
-    // For food items: checkedItems[id-idx]
-    // For prep non-food items: if already in preparingTickedItems or checked in checkedItems
+
     const isTicked = (item: any, idx: number) => {
       if (checkedItems[`${selectedOrderForDispatch.id}-${idx}`] !== undefined) {
         return !!checkedItems[`${selectedOrderForDispatch.id}-${idx}`];
@@ -254,7 +308,6 @@ export const KitchenDisplayPage: React.FC<KitchenDisplayPageProps> = ({
     const dispatchedList = tickedItems.length > 0 ? tickedItems : allItems;
     const excludedList = tickedItems.length > 0 ? untickedItems : [];
 
-    // Calculate subtotal of ONLY dispatched items (unticked items excluded from bill!)
     let dispatchedSubtotal = 0;
     dispatchedList.forEach((item: any) => {
       const price = item.selectedVariant?.price ?? (item as any).product?.price ?? item.price ?? 0;
@@ -265,8 +318,12 @@ export const KitchenDisplayPage: React.FC<KitchenDisplayPageProps> = ({
     const deliveryFee = Number(selectedOrderForDispatch.deliveryFee) || 0;
     const dispatchedTotalAmount = dispatchedSubtotal + deliveryFee;
 
-    const dispatchedItemNames = dispatchedList.map((i) => i.name || (i as any).product?.name || 'Dish');
-    const untickedItemNames = excludedList.map((i) => i.name || (i as any).product?.name || 'Dish');
+    const dispatchedItemNames = dispatchedList.map(
+      (i) => i.name || (i as any).product?.name || 'Dish'
+    );
+    const untickedItemNames = excludedList.map(
+      (i) => i.name || (i as any).product?.name || 'Dish'
+    );
     const dispatchedIndices = allItems
       .map((_, idx) => idx)
       .filter((idx) => isTicked(allItems[idx], idx));
@@ -282,14 +339,19 @@ export const KitchenDisplayPage: React.FC<KitchenDisplayPageProps> = ({
               preparingReady: true,
               subtotal: dispatchedSubtotal,
               totalAmount: dispatchedTotalAmount,
-              originalTotalAmount: selectedOrderForDispatch.originalTotalAmount || selectedOrderForDispatch.totalAmount,
-              originalSubtotal: selectedOrderForDispatch.originalSubtotal || selectedOrderForDispatch.subtotal,
+              originalTotalAmount:
+                selectedOrderForDispatch.originalTotalAmount ||
+                selectedOrderForDispatch.totalAmount,
+              originalSubtotal:
+                selectedOrderForDispatch.originalSubtotal || selectedOrderForDispatch.subtotal,
               dispatchedItems: dispatchedItemNames,
               untickedItems: untickedItemNames,
               dispatchedItemIndices: dispatchedIndices,
               assignedAgentId: assignedAgent ? assignedAgent.id : 'unassigned',
               assignedAgentName: assignedAgent ? assignedAgent.name : 'Delivery Rider',
-              assignedAgentPhone: assignedAgent ? assignedAgent.phone : ''
+              assignedAgentPhone: assignedAgent ? assignedAgent.phone : '',
+              assignedAgentVehicle: assignedAgent?.vehicleType || '',
+              assignedAgentVehicleNumber: assignedAgent?.vehicleNumber || '',
             }
           : o
       )
@@ -304,8 +366,11 @@ export const KitchenDisplayPage: React.FC<KitchenDisplayPageProps> = ({
     try {
       fetch(`/api/orders/${selectedOrderForDispatch.id}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getStaffAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
+          orderId: selectedOrderForDispatch.orderId || selectedOrderForDispatch.id,
+          phone: selectedOrderForDispatch.phone || '',
+          customerName: selectedOrderForDispatch.customerName || '',
           status: 'out_for_delivery',
           kitchenStatus: 'ready',
           kitchenReady: true,
@@ -313,14 +378,18 @@ export const KitchenDisplayPage: React.FC<KitchenDisplayPageProps> = ({
           assignedAgentId: assignedAgent ? assignedAgent.id : 'unassigned',
           assignedAgentName: assignedAgent ? assignedAgent.name : 'Delivery Rider',
           assignedAgentPhone: assignedAgent ? assignedAgent.phone : '',
+          assignedAgentVehicle: assignedAgent?.vehicleType || '',
+          assignedAgentVehicleNumber: assignedAgent?.vehicleNumber || '',
           dispatchedAt: new Date().toISOString(),
           dispatchedItems: dispatchedItemNames,
           untickedItems: untickedItemNames,
           dispatchedItemIndices: dispatchedIndices,
           subtotal: dispatchedSubtotal,
           totalAmount: dispatchedTotalAmount,
-          originalTotalAmount: selectedOrderForDispatch.originalTotalAmount || selectedOrderForDispatch.totalAmount,
-          originalSubtotal: selectedOrderForDispatch.originalSubtotal || selectedOrderForDispatch.subtotal,
+          originalTotalAmount:
+            selectedOrderForDispatch.originalTotalAmount || selectedOrderForDispatch.totalAmount,
+          originalSubtotal:
+            selectedOrderForDispatch.originalSubtotal || selectedOrderForDispatch.subtotal,
         }),
       }).catch(() => {});
 
@@ -333,20 +402,26 @@ export const KitchenDisplayPage: React.FC<KitchenDisplayPageProps> = ({
         assignedAgentId: assignedAgent ? assignedAgent.id : 'unassigned',
         assignedAgentName: assignedAgent ? assignedAgent.name : 'Delivery Rider',
         assignedAgentPhone: assignedAgent ? assignedAgent.phone : '',
+        assignedAgentVehicle: assignedAgent?.vehicleType || '',
+        assignedAgentVehicleNumber: assignedAgent?.vehicleNumber || '',
         dispatchedAt: serverTimestamp(),
         dispatchedItems: dispatchedItemNames,
         untickedItems: untickedItemNames,
         dispatchedItemIndices: dispatchedIndices,
         subtotal: dispatchedSubtotal,
         totalAmount: dispatchedTotalAmount,
-        originalTotalAmount: selectedOrderForDispatch.originalTotalAmount || selectedOrderForDispatch.totalAmount,
-        originalSubtotal: selectedOrderForDispatch.originalSubtotal || selectedOrderForDispatch.subtotal,
+        originalTotalAmount:
+          selectedOrderForDispatch.originalTotalAmount || selectedOrderForDispatch.totalAmount,
+        originalSubtotal:
+          selectedOrderForDispatch.originalSubtotal || selectedOrderForDispatch.subtotal,
         'statusTimestamps.out_for_delivery': serverTimestamp(),
-        updatedAt: serverTimestamp()
+        updatedAt: serverTimestamp(),
       }).catch((err) => console.warn('Kitchen updateDoc notice:', err));
 
-      // Send branded out_for_delivery email to customer with only dispatched items charged!
-      if (selectedOrderForDispatch.customerEmail && selectedOrderForDispatch.customerEmail.includes('@')) {
+      if (
+        selectedOrderForDispatch.customerEmail &&
+        selectedOrderForDispatch.customerEmail.includes('@')
+      ) {
         const curSettings = getLocalRestaurantSettings();
         if (curSettings?.emailEventToggles?.notifyOutForDelivery !== false) {
           sendOrderStatusEmail(
@@ -355,12 +430,14 @@ export const KitchenDisplayPage: React.FC<KitchenDisplayPageProps> = ({
               status: 'out_for_delivery',
               subtotal: dispatchedSubtotal,
               totalAmount: dispatchedTotalAmount,
-              originalTotalAmount: selectedOrderForDispatch.originalTotalAmount || selectedOrderForDispatch.totalAmount,
+              originalTotalAmount:
+                selectedOrderForDispatch.originalTotalAmount ||
+                selectedOrderForDispatch.totalAmount,
               dispatchedItems: dispatchedItemNames,
               untickedItems: untickedItemNames,
               dispatchedItemIndices: dispatchedIndices,
               assignedAgentName: assignedAgent?.name,
-              assignedAgentPhone: assignedAgent?.phone
+              assignedAgentPhone: assignedAgent?.phone,
             },
             'out_for_delivery',
             curSettings
@@ -374,12 +451,11 @@ export const KitchenDisplayPage: React.FC<KitchenDisplayPageProps> = ({
     }
   };
 
-  // Filter orders for Kitchen Display - ONLY orders containing food items to cook!
-  const kitchenOrders = orders.filter((o) => {
-    // 1. MUST contain food items (non-food only orders belong in Preparing Station!)
-    const foodItems = getOrderFoodItems(o);
-    if (foodItems.length === 0) return false;
+  const allKitchenEligibleOrders = orders.filter(
+    (o) => o.status !== 'rejected' && getOrderFoodItems(o).length > 0
+  );
 
+  const kitchenOrders = allKitchenEligibleOrders.filter((o) => {
     const matchesSearch =
       o.orderId.toLowerCase().includes(searchQuery.toLowerCase()) ||
       o.customerName.toLowerCase().includes(searchQuery.toLowerCase());
@@ -392,14 +468,14 @@ export const KitchenDisplayPage: React.FC<KitchenDisplayPageProps> = ({
     if (activeTab === 'dispatched') {
       return o.status === 'out_for_delivery';
     }
-    return o.status !== 'rejected';
+    return true;
   });
 
-  const cookingCount = orders.filter(
-    (o) => (o.status === 'preparing' || o.status === 'accepted') && getOrderFoodItems(o).length > 0
+  const cookingCount = allKitchenEligibleOrders.filter(
+    (o) => o.status === 'preparing' || o.status === 'accepted'
   ).length;
-  const dispatchedCount = orders.filter(
-    (o) => o.status === 'out_for_delivery' && getOrderFoodItems(o).length > 0
+  const dispatchedCount = allKitchenEligibleOrders.filter(
+    (o) => o.status === 'out_for_delivery'
   ).length;
 
   const getTimeAgo = (timestamp: any) => {
@@ -407,248 +483,308 @@ export const KitchenDisplayPage: React.FC<KitchenDisplayPageProps> = ({
     const date = timestamp?.toDate ? timestamp.toDate() : new Date(timestamp);
     const diffMins = Math.max(0, Math.floor((Date.now() - date.getTime()) / 60000));
     if (diffMins < 1) return 'Just now';
-    return `${diffMins} min${diffMins > 1 ? 's' : ''} ago`;
+    return `${diffMins}m ago`;
   };
 
   return (
-    <div className="admin-curator-console min-h-screen bg-[#f1f5f9] text-slate-900 pb-16 pt-[max(env(safe-area-inset-top,0px),0px)]">
-      {/* Top Fixed Floating Kitchen Nav with Notch & Dynamic Island Safe Area */}
-      <header className="sticky top-[max(calc(env(safe-area-inset-top,0px)+0.5rem),0.75rem)] z-40 px-3 sm:px-6 max-w-7xl mx-auto mb-4">
-        <div className="bg-white/95 backdrop-blur-md rounded-2xl sm:rounded-full border border-slate-200 shadow-sm px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3">
-          {/* Logo & Chef Station */}
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-slate-950 text-white flex items-center justify-center">
-              <ChefHat className="w-4 h-4" />
+    <div className="min-h-screen bg-[#FFFFFF] text-[#111827] pb-20 pt-[max(env(safe-area-inset-top,0px),0px)]">
+      <main className="max-w-5xl mx-auto px-3.5 sm:px-6 pt-3.5 space-y-3.5">
+        {/* Profile Section Design Language Hero Card */}
+        <div className="bg-[#FFFFFF] rounded-[28px] p-3.5 shadow-[0_8px_30px_rgba(0,0,0,0.04)] border border-[#E5E7EB]/80">
+          {/* 16:5 Banner with Top-Left Back/Exit & Top-Right Controls */}
+          <div
+            className="aspect-[16/5] min-h-[108px] w-full rounded-[22px] overflow-hidden relative"
+            style={{
+              background: isGradientBanner ? resolvedProfile.bannerPhoto : undefined,
+            }}
+          >
+            {!isGradientBanner && resolvedProfile.bannerPhoto && (
+              <img
+                src={resolvedProfile.bannerPhoto}
+                alt={currentChef.name}
+                className="w-full h-full object-cover"
+              />
+            )}
+
+            {/* Top-Left Back / Store Pill */}
+            <button
+              type="button"
+              onClick={onExitPreview || onBackToStore}
+              className="absolute top-2.5 left-2.5 z-10 px-3 py-1.5 rounded-full bg-white/95 hover:bg-white text-[#111827] font-bold text-xs shadow-sm border border-[#E5E7EB]/80 flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>{onExitPreview ? 'Back' : 'Store'}</span>
+            </button>
+
+            {/* Top-Right Controls */}
+            <div className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1.5">
+              {isAdminPreview && allChefs.length > 1 && onSwitchChef && (
+                <select
+                  value={(currentChef as any).id || currentChef.name}
+                  onChange={(e) => {
+                    const st = allChefs.find(
+                      (s) => s.id === e.target.value || s.name === e.target.value
+                    );
+                    if (st) onSwitchChef(st);
+                  }}
+                  className="px-2.5 py-1.5 rounded-full bg-white/95 text-[#111827] text-xs font-bold shadow-sm border border-[#E5E7EB]/80 focus:outline-none cursor-pointer"
+                >
+                  {allChefs.map((st) => (
+                    <option key={st.id} value={st.id}>
+                      {st.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setSoundEnabled(!soundEnabled)}
+                className="w-8 h-8 rounded-full bg-white/95 hover:bg-white text-[#111827] shadow-sm border border-[#E5E7EB]/80 flex items-center justify-center transition-all active:scale-95 cursor-pointer"
+                title="Sound Toggle"
+              >
+                {soundEnabled ? (
+                  <Volume2 className="w-3.5 h-3.5 text-[#111827]" />
+                ) : (
+                  <VolumeX className="w-3.5 h-3.5 text-[#9CA3AF]" />
+                )}
+              </button>
+
+              {!isAdminPreview && (
+                <button
+                  type="button"
+                  onClick={onLogout}
+                  className="w-8 h-8 rounded-full bg-white/95 hover:bg-red-50 text-[#6B7280] hover:text-red-600 shadow-sm border border-[#E5E7EB]/80 flex items-center justify-center transition-all active:scale-95 cursor-pointer"
+                  title="Sign Out"
+                  id="kitchen-logout-btn"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-heading font-extrabold text-base sm:text-lg text-slate-900 tracking-tight">
-                  Swa<span className="text-orange-600">deep</span> Kitchen KDS
-                </span>
-                <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold uppercase">
-                  Live
-                </span>
+          </div>
+
+          {/* Overlapping Rainbow-Ring Avatar & Live Pill */}
+          <div className="flex items-end justify-between px-2 -mt-10 relative z-10">
+            <div className="w-20 h-20 rounded-full p-[3px] bg-gradient-to-tr from-[#F43F5E] via-[#F59E0B] to-[#10B981] shadow-md">
+              <div className="w-full h-full rounded-full bg-white flex items-center justify-center overflow-hidden border-2 border-white">
+                {resolvedProfile.profilePhoto ? (
+                  <img
+                    src={resolvedProfile.profilePhoto}
+                    alt={currentChef.name}
+                    className="w-full h-full object-cover rounded-full"
+                  />
+                ) : (
+                  <ChefHat className="w-8 h-8 text-[#111827]" />
+                )}
               </div>
-              <span className="text-[11px] font-bold text-slate-500 block truncate max-w-[160px] sm:max-w-none">
-                {currentChef.name} {currentChef.role ? `• ${currentChef.role}` : ''}
+            </div>
+
+            <span className="text-[11px] font-bold text-[#065F46] bg-[#ECFDF5] border border-[#A7F3D0] px-2.5 py-1 rounded-full flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-[#10B981]" />
+              <span>LIVE</span>
+            </span>
+          </div>
+
+          {/* Chef Identity Row (Zero Subtitles, Zero Swadeep) */}
+          <div className="mt-3 px-2 flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
+              <h1 className="font-black text-[20px] text-[#111827] tracking-tight leading-tight">
+                {currentChef.name}
+              </h1>
+              <span className="text-[10px] uppercase tracking-wider font-extrabold bg-[#111827] text-white px-2.5 py-0.5 rounded-full">
+                KITCHEN
               </span>
             </div>
+            {resolvedProfile.phone && (
+              <span className="text-xs font-mono font-bold text-[#4B5563] bg-[#F8F9FA] border border-[#E5E7EB] px-2.5 py-1 rounded-full">
+                {resolvedProfile.phone}
+              </span>
+            )}
           </div>
 
-          {/* Right Action Icons */}
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setSoundEnabled(!soundEnabled)}
-              className={`p-2 rounded-full text-xs font-bold transition-colors ${
-                soundEnabled ? 'bg-slate-100 text-slate-900' : 'bg-slate-100 text-slate-400'
-              }`}
-              title="Sound alert toggle"
-            >
-              {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
-            </button>
-
-            <button
-              onClick={onBackToStore}
-              className="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-full flex items-center gap-1.5 transition-colors"
-            >
-              <Store className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Store</span>
-            </button>
-
-            <button
-              onClick={onLogout}
-              className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-full transition-colors"
-              title="Sign Out"
-              id="kitchen-logout-btn"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
+          {/* 3-Column Summary Stats Pill Box */}
+          <div className="mt-3.5 bg-[#F8F9FA] border border-[#E5E7EB]/80 rounded-[18px] py-2.5 px-2 grid grid-cols-3 divide-x divide-[#E5E7EB] text-center">
+            <div className="py-0.5">
+              <div className="font-black text-[17px] text-[#111827] tabular-nums">
+                {cookingCount}
+              </div>
+              <div className="text-[11px] font-bold text-[#6B7280]">Cooking</div>
+            </div>
+            <div className="py-0.5">
+              <div className="font-black text-[17px] text-[#111827] tabular-nums">
+                {dispatchedCount}
+              </div>
+              <div className="text-[11px] font-bold text-[#6B7280]">Dispatched</div>
+            </div>
+            <div className="py-0.5">
+              <div className="font-black text-[17px] text-[#111827] tabular-nums">
+                {allKitchenEligibleOrders.length}
+              </div>
+              <div className="text-[11px] font-bold text-[#6B7280]">Tickets</div>
+            </div>
           </div>
         </div>
-      </header>
 
-      {/* Main Content Area */}
-      <main className="max-w-7xl mx-auto px-3 sm:px-6 space-y-4">
-        {/* Filter Navigation Strip */}
-        <div className="bg-white rounded-2xl sm:rounded-3xl border border-slate-200/80 shadow-xs p-3 sm:p-4 flex flex-col md:flex-row items-center justify-between gap-3">
-          <div className="flex items-center gap-2 overflow-x-auto w-full md:w-auto no-scrollbar py-0.5">
+        {/* Filter Navigation & Search Bar */}
+        <div className="bg-[#FFFFFF] rounded-[24px] border border-[#E5E7EB] p-2.5 flex flex-col sm:flex-row items-center justify-between gap-2.5 shadow-[0_2px_10px_rgba(0,0,0,0.02)]">
+          <div className="flex items-center gap-1.5 overflow-x-auto w-full sm:w-auto no-scrollbar">
             <button
+              type="button"
               onClick={() => setActiveTab('cooking')}
-              className={`px-4 py-2 rounded-full text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 ${
+              className={`px-4 py-2 rounded-[16px] text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
                 activeTab === 'cooking'
-                  ? 'bg-slate-950 text-white shadow-xs'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  ? 'bg-[#111827] text-white'
+                  : 'bg-[#F8F9FA] text-[#4B5563] hover:text-[#111827]'
               }`}
               id="kitchen-tab-cooking"
             >
               <ChefHat className="w-3.5 h-3.5" />
-              <span>Cooking Tickets</span>
-              {cookingCount > 0 && (
-                <span className="bg-blue-600 text-white text-[10px] px-2 py-0.2 rounded-full font-mono">
-                  {cookingCount}
-                </span>
-              )}
+              <span>Cooking ({cookingCount})</span>
             </button>
 
             <button
+              type="button"
               onClick={() => setActiveTab('dispatched')}
-              className={`px-4 py-2 rounded-full text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 ${
+              className={`px-4 py-2 rounded-[16px] text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
                 activeTab === 'dispatched'
-                  ? 'bg-slate-950 text-white shadow-xs'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  ? 'bg-[#111827] text-white'
+                  : 'bg-[#F8F9FA] text-[#4B5563] hover:text-[#111827]'
               }`}
               id="kitchen-tab-dispatched"
             >
               <Bike className="w-3.5 h-3.5" />
-              <span>Dispatched to Riders ({dispatchedCount})</span>
+              <span>Dispatched ({dispatchedCount})</span>
             </button>
 
             <button
+              type="button"
               onClick={() => setActiveTab('all')}
-              className={`px-4 py-2 rounded-full text-xs font-bold transition-all shrink-0 ${
+              className={`px-4 py-2 rounded-[16px] text-xs font-bold transition-all shrink-0 cursor-pointer ${
                 activeTab === 'all'
-                  ? 'bg-slate-950 text-white shadow-xs'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  ? 'bg-[#111827] text-white'
+                  : 'bg-[#F8F9FA] text-[#4B5563] hover:text-[#111827]'
               }`}
             >
-              All History
+              All
             </button>
           </div>
 
-          <div className="relative w-full md:w-64">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
+          <div className="relative w-full sm:w-64">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[#9CA3AF]" />
             <input
               type="text"
               placeholder="Search ticket #, customer..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-8 pr-4 py-1.5 bg-slate-50 border border-slate-200 rounded-full text-xs focus:outline-none focus:bg-white focus:ring-2 focus:ring-slate-900"
+              className="w-full pl-8 pr-3.5 py-2 bg-[#F8F9FA] border border-[#E5E7EB] rounded-[16px] text-xs font-semibold text-[#111827] placeholder-[#9CA3AF] focus:outline-none focus:bg-white focus:border-[#111827]"
             />
           </div>
         </div>
 
         {/* Tickets Grid */}
         {isLoading ? (
-          <div className="bg-white rounded-3xl p-12 text-center text-slate-400">
-            <p className="text-xs font-medium">Loading kitchen tickets...</p>
+          <div className="bg-[#FFFFFF] rounded-[26px] p-12 text-center text-[#9CA3AF] border border-[#E5E7EB]">
+            <p className="text-xs font-bold">Loading...</p>
           </div>
         ) : kitchenOrders.length === 0 ? (
-          <div className="bg-white rounded-3xl p-12 text-center border border-slate-200/80 space-y-3">
-            <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
-              <ChefHat className="w-6 h-6" />
+          <div className="bg-[#FFFFFF] rounded-[26px] p-12 text-center border border-[#E5E7EB] space-y-2.5">
+            <div className="w-12 h-12 rounded-full bg-[#F8F9FA] border border-[#E5E7EB] text-[#111827] flex items-center justify-center mx-auto">
+              <ChefHat className="w-5 h-5" />
             </div>
-            <h3 className="font-heading font-bold text-base text-slate-800">
-              No orders waiting in kitchen
-            </h3>
-            <p className="text-xs text-slate-500 max-w-sm mx-auto">
-              When Admin clicks "Send to Kitchen" in the Live Orders dashboard, tickets will pop up here with preparation details.
-            </p>
+            <h3 className="font-bold text-sm text-[#111827]">No Kitchen Tickets</h3>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {kitchenOrders.map((order) => {
               const isCooking = order.status === 'preparing';
-              const isReadyOrDispatched = order.status === 'out_for_delivery' || order.status === 'delivered';
+              const isReadyOrDispatched =
+                order.status === 'out_for_delivery' || order.status === 'delivered';
 
               return (
                 <div
                   key={order.id}
-                  className={`bg-white rounded-3xl border shadow-sm p-5 flex flex-col justify-between transition-all ${
+                  className={`bg-[#FFFFFF] rounded-[26px] border p-5 flex flex-col justify-between transition-all shadow-[0_4px_20px_rgba(0,0,0,0.03)] ${
                     isCooking
-                      ? 'border-slate-950 ring-2 ring-slate-100'
-                      : 'border-slate-200 hover:border-slate-300'
+                      ? 'border-[#111827] ring-1 ring-[#111827]/10'
+                      : 'border-[#E5E7EB]'
                   }`}
                   id={`kitchen-order-${order.orderId}`}
                 >
                   <div className="space-y-4">
-                    {/* Ticket Header */}
-                    <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
+                    <div className="flex items-start justify-between gap-2 border-b border-[#F3F4F6] pb-3">
                       <div>
                         <div className="flex items-center gap-2">
-                          <span className="font-mono font-extrabold text-base text-slate-900 bg-slate-100 px-3 py-1 rounded-xl">
+                          <span className="font-mono font-black text-base text-[#111827] bg-[#F3F4F6] px-3 py-1 rounded-xl">
                             #{order.orderId}
                           </span>
-                          <span className="text-xs font-bold text-slate-800">
+                          <span className="text-xs font-bold text-[#111827] truncate max-w-[140px]">
                             {order.customerName}
                           </span>
                         </div>
-                        <span className="text-[11px] text-slate-400 flex items-center gap-1 mt-1 font-medium">
-                          <Clock className="w-3 h-3 text-slate-400" />
+                        <span className="text-[11px] text-[#9CA3AF] flex items-center gap-1 mt-1 font-semibold">
+                          <Clock className="w-3 h-3 text-[#9CA3AF]" />
                           <span>{getTimeAgo(order.createdAt)}</span>
                         </span>
                       </div>
 
                       <div>
                         {order.status === 'accepted' && (
-                          <span className="px-2.5 py-1 rounded-full bg-blue-50 text-blue-800 border border-blue-200 text-[10px] font-extrabold">
+                          <span className="px-2.5 py-1 rounded-full bg-[#EFF6FF] text-[#1E40AF] border border-[#BFDBFE] text-[10px] font-extrabold">
                             Queued
                           </span>
                         )}
                         {order.status === 'preparing' && (
-                          <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-extrabold flex items-center gap-1 animate-pulse">
-                            <Timer className="w-3 h-3 text-amber-600" /> Cooking
+                          <span className="px-2.5 py-1 rounded-full bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A] text-[10px] font-extrabold flex items-center gap-1">
+                            <Timer className="w-3 h-3 text-[#D97706]" /> Cooking
                           </span>
                         )}
                         {order.status === 'out_for_delivery' && (
-                          <span className="px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-extrabold flex items-center gap-1">
-                            <Bike className="w-3 h-3 text-indigo-600" /> With Rider
+                          <span className="px-2.5 py-1 rounded-full bg-[#EEF2FF] text-[#3730A3] border border-[#C7D2FE] text-[10px] font-extrabold flex items-center gap-1">
+                            <Bike className="w-3 h-3 text-[#4F46E5]" /> Dispatched
                           </span>
                         )}
                         {order.status === 'delivered' && (
-                          <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-extrabold flex items-center gap-1">
-                            <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Done
+                          <span className="px-2.5 py-1 rounded-full bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0] text-[10px] font-extrabold flex items-center gap-1">
+                            <CheckCircle2 className="w-3 h-3 text-[#059669]" /> Done
                           </span>
                         )}
                       </div>
                     </div>
 
-                    {/* Customer Cooking Notes / Customizations */}
                     {order.notes && (
-                      <div className="bg-amber-50 border border-amber-200/80 rounded-2xl p-3 text-xs text-amber-900 flex items-start gap-2">
-                        <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                        <div>
-                          <strong className="block uppercase text-[10px] tracking-wider text-amber-800">
-                            Chef Instructions:
-                          </strong>
-                          <span className="font-medium italic">"{order.notes}"</span>
-                        </div>
+                      <div className="bg-[#FFFBEB] border border-[#FDE68A] rounded-2xl p-3 text-xs text-[#92400E] flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 text-[#B45309] shrink-0 mt-0.5" />
+                        <span className="font-semibold">"{order.notes}"</span>
                       </div>
                     )}
 
-                    {/* Multi-Station Prep Status Banner for Mixed Orders */}
+                    {/* Multi-Station Prep Status Pill for Mixed Orders */}
                     {(() => {
                       const orderCat = getOrderCategoryClassification(order);
-                      const isMixed = orderCat === 'mixed';
+                      if (orderCat !== 'mixed') return null;
                       const isPrepReady = !!order.preparingReady;
 
-                      if (!isMixed) return null;
-
                       return (
-                        <div className="mb-2 p-2.5 rounded-2xl border text-xs flex items-center justify-between transition-all bg-indigo-50/70 border-indigo-100 text-indigo-950">
-                          <div className="flex items-center gap-2">
-                            <PackageCheck className="w-4 h-4 text-indigo-600 shrink-0" />
-                            <span>
-                              {isPrepReady ? (
-                                <strong>✓ Preparing Station finished packing items!</strong>
-                              ) : (
-                                <span>Preparing Station is packing non-food items...</span>
-                              )}
-                            </span>
+                        <div className="p-2.5 rounded-2xl border text-xs flex items-center justify-between bg-[#F8F9FA] border-[#E5E7EB] text-[#111827]">
+                          <div className="flex items-center gap-2 font-bold">
+                            <PackageCheck className="w-4 h-4 text-[#4F46E5] shrink-0" />
+                            <span>Prep Station</span>
                           </div>
                           <span
-                            className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                            className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full ${
                               isPrepReady
-                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                                : 'bg-indigo-100 text-indigo-800'
+                                ? 'bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0]'
+                                : 'bg-[#EEF2FF] text-[#3730A3]'
                             }`}
                           >
-                            {isPrepReady ? '✓ Prep Ready' : 'Packing'}
+                            {isPrepReady ? '✓ Packed' : 'Packing'}
                           </span>
                         </div>
                       );
                     })()}
 
-                    {/* Food Items Checklist - ONLY FOOD ITEMS ARE SHOWN IN KITCHEN KDS */}
+                    {/* Food Items Checklist */}
                     {(() => {
                       const foodItemsWithIndex = (order.items || [])
                         .map((item, originalIndex) => ({ item, originalIndex }))
@@ -663,28 +799,25 @@ export const KitchenDisplayPage: React.FC<KitchenDisplayPageProps> = ({
                       return (
                         <div className="space-y-2">
                           <div className="flex items-center justify-between">
-                            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                              Dishes to Prepare ({checkedDishes}/{totalDishes})
+                            <span className="text-[11px] font-bold text-[#6B7280]">
+                              Dishes ({checkedDishes}/{totalDishes})
                             </span>
-                            <div className="flex items-center gap-1.5">
-                              {!allDone && totalDishes > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleTickAllFoodItems(order);
-                                  }}
-                                  className="text-[10px] font-bold text-amber-700 hover:text-amber-900 bg-amber-50 hover:bg-amber-100 px-2 py-0.5 rounded-full border border-amber-200 transition-colors cursor-pointer"
-                                >
-                                  ✓ Tick All Dishes
-                                </button>
-                              )}
-                              {allDone && totalDishes > 0 && (
-                                <span className="text-[10px] font-black text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                                  ✓ Cooked & Ready
-                                </span>
-                              )}
-                            </div>
+                            {!allDone && totalDishes > 0 ? (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleTickAllFoodItems(order);
+                                }}
+                                className="text-[10px] font-bold text-[#92400E] bg-[#FFFBEB] hover:bg-[#FEF3C7] px-2.5 py-0.5 rounded-full border border-[#FDE68A] transition-colors cursor-pointer"
+                              >
+                                ✓ Tick All
+                              </button>
+                            ) : allDone && totalDishes > 0 ? (
+                              <span className="text-[10px] font-extrabold text-[#065F46] bg-[#ECFDF5] px-2.5 py-0.5 rounded-full border border-[#A7F3D0]">
+                                ✓ Ready
+                              </span>
+                            ) : null}
                           </div>
 
                           <div className="space-y-1.5">
@@ -697,23 +830,23 @@ export const KitchenDisplayPage: React.FC<KitchenDisplayPageProps> = ({
                                   onClick={() => toggleItemCheck(order.id, originalIndex)}
                                   className={`w-full p-2.5 rounded-2xl border text-left flex items-center justify-between gap-3 transition-all cursor-pointer ${
                                     isDone
-                                      ? 'bg-emerald-50/50 border-emerald-200 text-slate-400 line-through'
-                                      : 'bg-slate-50 border-slate-200/70 text-slate-900 hover:bg-slate-100'
+                                      ? 'bg-[#ECFDF5]/60 border-[#A7F3D0] text-[#9CA3AF] line-through'
+                                      : 'bg-[#F8F9FA] border-[#E5E7EB] text-[#111827] hover:bg-[#F3F4F6]'
                                   }`}
                                 >
                                   <div className="flex items-center gap-2.5">
                                     <div
                                       className={`w-5 h-5 rounded-lg border flex items-center justify-center shrink-0 ${
                                         isDone
-                                          ? 'bg-emerald-600 border-emerald-600 text-white'
-                                          : 'bg-white border-slate-300'
+                                          ? 'bg-[#059669] border-[#059669] text-white'
+                                          : 'bg-white border-[#D1D5DB]'
                                       }`}
                                     >
                                       {isDone && <Check className="w-3.5 h-3.5" />}
                                     </div>
                                     <div className="flex flex-col">
                                       <span className="text-xs font-bold">
-                                        <span className="text-slate-950 font-mono text-sm mr-1">
+                                        <span className="text-[#111827] font-mono text-sm mr-1 font-black">
                                           {item.quantity}x
                                         </span>{' '}
                                         {item.name}
@@ -723,7 +856,7 @@ export const KitchenDisplayPage: React.FC<KitchenDisplayPageProps> = ({
                                           {item.selectedExtras.map((extra: any) => (
                                             <span
                                               key={extra.id}
-                                              className="text-[9px] font-extrabold text-amber-900 bg-amber-50 px-1.5 py-0.2 rounded border border-amber-200/80 leading-none not-italic"
+                                              className="text-[9px] font-extrabold text-[#92400E] bg-[#FFFBEB] px-1.5 py-0.2 rounded border border-[#FDE68A] leading-none not-italic"
                                             >
                                               +{extra.name}
                                             </span>
@@ -734,7 +867,7 @@ export const KitchenDisplayPage: React.FC<KitchenDisplayPageProps> = ({
                                   </div>
 
                                   {item.selectedSize && (
-                                    <span className="text-[10px] font-bold px-2 py-0.5 bg-white border border-slate-200 rounded-md text-slate-700 shrink-0">
+                                    <span className="text-[10px] font-bold px-2 py-0.5 bg-white border border-[#E5E7EB] rounded-md text-[#374151] shrink-0">
                                       {item.selectedSize}
                                     </span>
                                   )}
@@ -746,17 +879,16 @@ export const KitchenDisplayPage: React.FC<KitchenDisplayPageProps> = ({
                       );
                     })()}
 
-                    {/* Assigned Rider Info (if already dispatched) */}
                     {order.assignedAgentName && (
-                      <div className="p-3 bg-indigo-50/60 rounded-2xl border border-indigo-100 text-xs text-indigo-900 flex items-center justify-between">
+                      <div className="p-2.5 bg-[#F8F9FA] rounded-2xl border border-[#E5E7EB] text-xs text-[#111827] flex items-center justify-between">
                         <div className="flex items-center gap-2">
-                          <Bike className="w-4 h-4 text-indigo-600" />
-                          <span>Rider: <strong>{order.assignedAgentName}</strong></span>
+                          <Bike className="w-4 h-4 text-[#4F46E5]" />
+                          <span className="font-bold">{order.assignedAgentName}</span>
                         </div>
                         {order.assignedAgentPhone && (
                           <a
                             href={`tel:${order.assignedAgentPhone}`}
-                            className="p-1 text-indigo-700 hover:text-indigo-950"
+                            className="p-1 text-[#4F46E5] hover:text-[#111827]"
                           >
                             <Phone className="w-3.5 h-3.5" />
                           </a>
@@ -765,88 +897,82 @@ export const KitchenDisplayPage: React.FC<KitchenDisplayPageProps> = ({
                     )}
                   </div>
 
-                  {/* Action Buttons with Multi-Station Coordination */}
-                  <div className="pt-4 mt-4 border-t border-slate-100 space-y-2">
+                  {/* Action Buttons */}
+                  <div className="pt-4 mt-4 border-t border-[#F3F4F6] space-y-2">
                     {order.status === 'accepted' && (
                       <button
+                        type="button"
                         onClick={() => handleStartCooking(order.id)}
-                        className="w-full py-2.5 bg-slate-950 hover:bg-slate-800 text-white font-bold text-xs rounded-full shadow-xs transition-all flex items-center justify-center gap-2 active:scale-95 cursor-pointer"
+                        className="w-full py-2.5 bg-[#111827] hover:bg-[#1F2937] text-white font-bold text-xs rounded-full transition-all flex items-center justify-center gap-2 active:scale-95 cursor-pointer"
                       >
                         <ChefHat className="w-3.5 h-3.5" />
                         <span>Start Cooking</span>
                       </button>
                     )}
 
-                    {!isReadyOrDispatched && (() => {
-                      const orderCat = getOrderCategoryClassification(order);
-                      const isMixed = orderCat === 'mixed';
-                      const isKitchenReady = !!order.kitchenReady;
-                      const isPrepReady = !!order.preparingReady;
+                    {!isReadyOrDispatched &&
+                      (() => {
+                        const orderCat = getOrderCategoryClassification(order);
+                        const isMixed = orderCat === 'mixed';
+                        const isKitchenReady = !!order.kitchenReady;
+                        const isPrepReady = !!order.preparingReady;
 
-                      if (!isMixed) {
-                        // Food-only order: Kitchen directly dispatches to Delivery Agent
-                        return (
-                          <button
-                            onClick={() => handleOpenDispatchModal(order)}
-                            className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-full shadow-xs transition-all flex items-center justify-center gap-2 active:scale-95 cursor-pointer"
-                            id={`dispatch-btn-${order.orderId}`}
-                          >
-                            <Bike className="w-3.5 h-3.5" />
-                            <span>Send to Delivery Agent</span>
-                          </button>
-                        );
-                      }
+                        if (!isMixed) {
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenDispatchModal(order)}
+                              className="w-full py-2.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs rounded-full transition-all flex items-center justify-center gap-2 active:scale-95 cursor-pointer"
+                              id={`dispatch-btn-${order.orderId}`}
+                            >
+                              <Bike className="w-3.5 h-3.5" />
+                              <span>Send to Delivery Rider</span>
+                            </button>
+                          );
+                        }
 
-                      // Mixed order logic: Whichever finishes first sees "I Finished", whichever finishes second sees "Send to Delivery Agent"!
-                      if (!isKitchenReady && !isPrepReady) {
-                        return (
-                          <button
-                            onClick={() => handleKitchenMarkFinished(order)}
-                            className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-full shadow-xs transition-all flex items-center justify-center gap-2 active:scale-95 cursor-pointer"
-                          >
-                            <ChefHat className="w-3.5 h-3.5 text-amber-400" />
-                            <span>I Finished (Dishes Cooked)</span>
-                          </button>
-                        );
-                      }
+                        if (!isKitchenReady && !isPrepReady) {
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => handleKitchenMarkFinished(order)}
+                              className="w-full py-2.5 bg-[#111827] hover:bg-[#1F2937] text-white font-bold text-xs rounded-full transition-all flex items-center justify-center gap-2 active:scale-95 cursor-pointer"
+                            >
+                              <ChefHat className="w-3.5 h-3.5 text-[#FBBF24]" />
+                              <span>I Finished</span>
+                            </button>
+                          );
+                        }
 
-                      if (isKitchenReady && !isPrepReady) {
-                        return (
-                          <div className="space-y-1.5">
-                            <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center justify-between text-xs text-emerald-950 font-bold">
-                              <div className="flex items-center gap-2">
-                                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                <span>I Finished! Waiting for Preparing Station to pack...</span>
-                              </div>
-                            </div>
+                        if (isKitchenReady && !isPrepReady) {
+                          return (
                             <button
                               type="button"
                               disabled
-                              className="w-full py-2.5 bg-slate-100 text-slate-400 font-bold text-xs rounded-full cursor-not-allowed flex items-center justify-center gap-2"
+                              className="w-full py-2.5 bg-[#F3F4F6] text-[#9CA3AF] font-bold text-xs rounded-full cursor-not-allowed flex items-center justify-center gap-2"
                             >
                               <Timer className="w-3.5 h-3.5" />
-                              <span>Waiting for Preparing Station</span>
+                              <span>Waiting for Prep Station</span>
                             </button>
-                          </div>
-                        );
-                      }
+                          );
+                        }
 
-                      // Preparing Station has finished! Kitchen is finishing second (or both ready) -> Send to Delivery Agent button!
-                      return (
-                        <button
-                          onClick={() => handleOpenDispatchModal(order)}
-                          className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-full shadow-xs transition-all flex items-center justify-center gap-2 active:scale-95 cursor-pointer"
-                          id={`dispatch-btn-${order.orderId}`}
-                        >
-                          <Bike className="w-3.5 h-3.5" />
-                          <span>Send to Delivery Agent</span>
-                        </button>
-                      );
-                    })()}
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenDispatchModal(order)}
+                            className="w-full py-2.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs rounded-full transition-all flex items-center justify-center gap-2 active:scale-95 cursor-pointer"
+                            id={`dispatch-btn-${order.orderId}`}
+                          >
+                            <Bike className="w-3.5 h-3.5" />
+                            <span>Send to Delivery Rider</span>
+                          </button>
+                        );
+                      })()}
 
                     {isReadyOrDispatched && (
-                      <div className="text-center py-1 text-xs font-bold text-slate-500">
-                        Food Handed to Delivery Rider
+                      <div className="text-center py-1 text-xs font-bold text-[#6B7280]">
+                        Dispatched
                       </div>
                     )}
                   </div>
@@ -857,290 +983,256 @@ export const KitchenDisplayPage: React.FC<KitchenDisplayPageProps> = ({
         )}
       </main>
 
-      {/* Send to Delivery Agent Dispatch & Confirmation Modal with Live Bill Recalculation */}
-      {selectedOrderForDispatch && (() => {
-        const allItems = selectedOrderForDispatch.items || [];
-        const isTicked = (item: any, idx: number) => {
-          if (checkedItems[`${selectedOrderForDispatch.id}-${idx}`] !== undefined) {
-            return !!checkedItems[`${selectedOrderForDispatch.id}-${idx}`];
-          }
-          if (isNonFoodItem(item) && Array.isArray(selectedOrderForDispatch.preparingTickedItems)) {
-            const n = String(item.name || (item as any).product?.name || '').toLowerCase().trim();
-            return selectedOrderForDispatch.preparingTickedItems.some(
-              (p) => String(p).toLowerCase().trim() === n
-            );
-          }
-          return true;
-        };
+      {/* Dispatch to Delivery Rider Modal (Live Riders Sourced from User Tab) */}
+      {selectedOrderForDispatch &&
+        (() => {
+          const allItems = selectedOrderForDispatch.items || [];
+          const isTicked = (item: any, idx: number) => {
+            if (checkedItems[`${selectedOrderForDispatch.id}-${idx}`] !== undefined) {
+              return !!checkedItems[`${selectedOrderForDispatch.id}-${idx}`];
+            }
+            if (
+              isNonFoodItem(item) &&
+              Array.isArray(selectedOrderForDispatch.preparingTickedItems)
+            ) {
+              const n = String(item.name || (item as any).product?.name || '')
+                .toLowerCase()
+                .trim();
+              return selectedOrderForDispatch.preparingTickedItems.some(
+                (p) => String(p).toLowerCase().trim() === n
+              );
+            }
+            return true;
+          };
 
-        const foodItemsWithIndex = allItems
-          .map((item, originalIndex) => ({ item, originalIndex }))
-          .filter(({ item }) => isFoodItem(item));
+          const foodItemsWithIndex = allItems
+            .map((item, originalIndex) => ({ item, originalIndex }))
+            .filter(({ item }) => isFoodItem(item));
 
-        const totalDishes = foodItemsWithIndex.length;
-        const checkedDishes = foodItemsWithIndex.filter(({ originalIndex }) => isTicked(allItems[originalIndex], originalIndex)).length;
-        const allDone = checkedDishes === totalDishes && totalDishes > 0;
-        const untickedCount = totalDishes - checkedDishes;
+          const totalDishes = foodItemsWithIndex.length;
+          const checkedDishes = foodItemsWithIndex.filter(({ originalIndex }) =>
+            isTicked(allItems[originalIndex], originalIndex)
+          ).length;
+          const allDone = checkedDishes === totalDishes && totalDishes > 0;
 
-        // Calculate live dispatched subtotal
-        let liveSubtotal = 0;
-        allItems.forEach((item, idx) => {
-          if (isTicked(item, idx)) {
-            const price = (item as any).selectedVariant?.price ?? (item as any).product?.price ?? item.price ?? 0;
-            liveSubtotal += price * (item.quantity || 1);
-          }
-        });
-        const deliveryFee = Number(selectedOrderForDispatch.deliveryFee) || 0;
-        const liveTotal = liveSubtotal + deliveryFee;
+          let liveSubtotal = 0;
+          allItems.forEach((item, idx) => {
+            if (isTicked(item, idx)) {
+              const price =
+                (item as any).selectedVariant?.price ??
+                (item as any).product?.price ??
+                item.price ??
+                0;
+              liveSubtotal += price * (item.quantity || 1);
+            }
+          });
+          const deliveryFee = Number(selectedOrderForDispatch.deliveryFee) || 0;
+          const liveTotal = liveSubtotal + deliveryFee;
 
-        return (
-          <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-            <div className="bg-white rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in duration-200 space-y-4 max-h-[90vh] flex flex-col justify-between">
-              {/* Header */}
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3 shrink-0">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-2xl bg-indigo-50 border border-indigo-100 text-indigo-700 flex items-center justify-center">
-                    <Bike className="w-5 h-5 stroke-[2.2]" />
-                  </div>
-                  <div>
-                    <h3 className="font-heading font-black text-base text-slate-900">
-                      Send to Delivery Agent
+          return (
+            <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+              <div className="bg-[#FFFFFF] rounded-[28px] max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-[#E5E7EB] space-y-4 max-h-[90vh] flex flex-col justify-between">
+                {/* Header */}
+                <div className="flex items-center justify-between border-b border-[#F3F4F6] pb-3 shrink-0">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-2xl bg-[#2563EB] text-white flex items-center justify-center">
+                      <Bike className="w-5 h-5 stroke-[2.2]" />
+                    </div>
+                    <h3 className="font-black text-base text-[#111827]">
+                      Dispatch #{selectedOrderForDispatch.orderId}
                     </h3>
-                    <span className="text-[11px] text-slate-500 font-mono">
-                      Order #{selectedOrderForDispatch.orderId} • {selectedOrderForDispatch.customerName}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedOrderForDispatch(null)}
+                    className="w-8 h-8 rounded-full bg-[#F3F4F6] hover:bg-[#E5E7EB] text-[#4B5563] flex items-center justify-center cursor-pointer"
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                {/* Scrollable Modal Content */}
+                <div className="space-y-3.5 overflow-y-auto pr-1 flex-1">
+                  {/* Live Bill Box */}
+                  <div className="p-3.5 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl flex items-center justify-between text-xs">
+                    <div>
+                      <span className="text-[11px] font-bold text-[#6B7280] block">
+                        Bill Amount
+                      </span>
+                      <span className="font-black text-[#111827] text-lg tabular-nums">
+                        ₹{liveTotal}
+                      </span>
+                    </div>
+                    <span className="text-xs font-bold text-[#4B5563] tabular-nums">
+                      {checkedDishes}/{totalDishes} items
                     </span>
                   </div>
-                </div>
-                <button
-                  onClick={() => setSelectedOrderForDispatch(null)}
-                  className="text-slate-400 hover:text-slate-700 p-1 rounded-lg cursor-pointer"
-                >
-                  ✕
-                </button>
-              </div>
 
-              {/* Scrollable Modal Content */}
-              <div className="space-y-3.5 overflow-y-auto pr-1 flex-1">
-                {/* Status Alert Banner */}
-                {allDone ? (
-                  <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-start gap-2.5">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 mt-0.5 shrink-0" />
-                    <div>
-                      <h4 className="text-xs font-black text-emerald-950">
-                        All Items Verified & Ready ({checkedDishes}/{totalDishes})
-                      </h4>
-                      <p className="text-[11px] text-emerald-800 mt-0.5 leading-relaxed">
-                        Every item in this order is verified and ready for dispatch.
-                      </p>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-2xl flex items-start gap-2.5">
-                    <AlertCircle className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" />
-                    <div className="space-y-1.5 w-full">
-                      <div className="flex items-center justify-between">
-                        <h4 className="text-xs font-black text-amber-950">
-                          {checkedDishes === 0 ? 'No Items Ticked Yet' : `Partial Order Dispatch (${checkedDishes}/${totalDishes} Ready)`}
-                        </h4>
+                  {/* Dishes Verification Checklist */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-[#6B7280]">
+                        Dishes ({checkedDishes}/{totalDishes})
+                      </span>
+                      {totalDishes > 0 && !allDone && (
                         <button
                           type="button"
                           onClick={() => {
                             setCheckedItems((prev) => {
                               const next = { ...prev };
-                              allItems.forEach((_, idx) => {
-                                next[`${selectedOrderForDispatch.id}-${idx}`] = true;
+                              foodItemsWithIndex.forEach(({ originalIndex }) => {
+                                next[`${selectedOrderForDispatch.id}-${originalIndex}`] = true;
                               });
                               return next;
                             });
                           }}
-                          className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white font-bold text-[10px] rounded-lg transition-all shadow-2xs cursor-pointer"
+                          className="text-[11px] font-bold text-[#111827] bg-[#F3F4F6] hover:bg-[#E5E7EB] px-2.5 py-1 rounded-lg cursor-pointer"
                         >
-                          ✓ Tick All Items
+                          ✓ Tick All
                         </button>
-                      </div>
-                      <p className="text-[11px] text-amber-900 leading-relaxed">
-                        {checkedDishes === 0
-                          ? 'Zero items are ticked. If you dispatch now, all items will be assumed ready.'
-                          : `${untickedCount} item(s) are NOT ticked. Unticked items will NOT be dispatched or charged! Only ticked items will be billed (₹${liveTotal}).`}
-                      </p>
+                      )}
                     </div>
-                  </div>
-                )}
+                    <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                      {foodItemsWithIndex.map(({ item, originalIndex }) => {
+                        const isT = isTicked(item, originalIndex);
+                        return (
+                          <div
+                            key={originalIndex}
+                            onClick={() =>
+                              toggleItemCheck(selectedOrderForDispatch.id, originalIndex)
+                            }
+                            className={`p-2.5 rounded-xl border flex items-center justify-between text-xs cursor-pointer transition-all ${
+                              isT
+                                ? 'bg-[#ECFDF5]/70 border-[#A7F3D0] text-[#111827] font-bold'
+                                : 'bg-[#F8F9FA] border-[#E5E7EB] text-[#9CA3AF]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2">
+                              <div
+                                className={`w-4 h-4 rounded-md border flex items-center justify-center shrink-0 ${
+                                  isT
+                                    ? 'bg-[#059669] border-[#059669] text-white'
+                                    : 'bg-white border-[#D1D5DB]'
+                                }`}
+                              >
+                                {isT && <Check className="w-3 h-3 stroke-[3]" />}
+                              </div>
+                              <span className="truncate max-w-[240px]">
+                                {item.quantity}x {item.name || (item as any).product?.name}
+                              </span>
+                            </div>
 
-                {/* Live Bill Amount Box */}
-                <div className="p-3 bg-slate-50 border border-slate-200/90 rounded-2xl flex items-center justify-between text-xs">
-                  <div>
-                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Bill Amount to Collect</span>
-                    <span className="font-extrabold text-slate-900 text-base font-mono">₹{liveTotal}</span>
-                    {untickedCount > 0 && (
-                      <span className="text-[10px] text-amber-700 block font-semibold mt-0.5">
-                        (Unticked items excluded from bill & not charged)
-                      </span>
-                    )}
-                  </div>
-                  <span className="text-[11px] font-bold text-slate-500 font-mono">
-                    {checkedDishes}/{totalDishes} items in parcel
-                  </span>
-                </div>
-
-                {/* Food Dishes Verification Checklist - ONLY Food Items in Kitchen KDS */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                      Dishes Verification ({checkedDishes}/{totalDishes})
-                    </span>
-                    {totalDishes > 0 && !allDone && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCheckedItems((prev) => {
-                            const next = { ...prev };
-                            foodItemsWithIndex.forEach(({ originalIndex }) => {
-                              next[`${selectedOrderForDispatch.id}-${originalIndex}`] = true;
-                            });
-                            return next;
-                          });
-                        }}
-                        className="text-[10px] font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 px-2.5 py-0.5 rounded-lg border border-amber-200 cursor-pointer"
-                      >
-                        ✓ Tick All Food Dishes
-                      </button>
-                    )}
-                  </div>
-                  <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
-                    {foodItemsWithIndex.map(({ item, originalIndex }) => {
-                      const isT = isTicked(item, originalIndex);
-                      return (
-                        <div
-                          key={originalIndex}
-                          onClick={() => toggleItemCheck(selectedOrderForDispatch.id, originalIndex)}
-                          className={`p-2 rounded-xl border flex items-center justify-between text-xs cursor-pointer transition-all ${
-                            isT
-                              ? 'bg-emerald-50/70 border-emerald-200 text-slate-900 font-semibold'
-                              : 'bg-slate-50 border-slate-200/80 text-slate-500'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2">
-                            <div
-                              className={`w-4 h-4 rounded-md border flex items-center justify-center shrink-0 ${
+                            <span
+                              className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
                                 isT
-                                  ? 'bg-emerald-600 border-emerald-600 text-white'
-                                  : 'bg-white border-slate-300'
+                                  ? 'bg-[#D1FAE5] text-[#065F46]'
+                                  : 'bg-[#E5E7EB] text-[#6B7280]'
                               }`}
                             >
-                              {isT && <Check className="w-3 h-3 stroke-[3]" />}
-                            </div>
-                            <span className="truncate max-w-[240px]">
-                              {item.quantity}x {item.name || (item as any).product?.name}
+                              {isT ? '✓ Ready' : 'Excluded'}
                             </span>
                           </div>
-
-                          <span
-                            className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
-                              isT
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-slate-200 text-slate-600'
-                            }`}
-                          >
-                            {isT ? '✓ In Parcel' : 'Pending / Unticked'}
-                          </span>
-                        </div>
-                      );
-                    })}
+                        );
+                      })}
+                    </div>
                   </div>
 
-                  {/* Mixed Order Prep Note */}
-                  {getOrderCategoryClassification(selectedOrderForDispatch) === 'mixed' && (
-                    <div className="p-2 bg-indigo-50/70 border border-indigo-100 rounded-xl text-[11px] text-indigo-900 flex items-center justify-between">
-                      <span className="font-semibold">Non-food items status (Preparing Station):</span>
-                      <span className="font-extrabold text-indigo-700">
-                        {selectedOrderForDispatch.preparingReady ? '✓ Packed & Ready' : 'Packing in Progress'}
-                      </span>
-                    </div>
-                  )}
-                </div>
+                  {/* Select Delivery Rider from User Tab */}
+                  <div className="space-y-2 pt-2 border-t border-[#F3F4F6]">
+                    <span className="text-xs font-bold text-[#6B7280] block">
+                      Delivery Rider ({deliveryAgents.length})
+                    </span>
 
-                {/* Select Delivery Rider */}
-                <div className="space-y-2 pt-2 border-t border-slate-100">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                    Assign Delivery Rider
-                  </span>
-
-                  {deliveryAgents.length === 0 ? (
-                    <div className="p-3 bg-amber-50 border border-amber-200 rounded-2xl text-xs text-amber-900">
-                      No delivery agents registered yet. The order will be dispatched to the general delivery pool.
-                    </div>
-                  ) : (
-                    <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
-                      {deliveryAgents.map((agent) => (
-                        <label
-                          key={agent.id}
-                          className={`flex items-center justify-between p-2.5 rounded-xl border cursor-pointer transition-all ${
-                            selectedAgentId === agent.id
-                              ? 'border-indigo-600 bg-indigo-50/50 ring-2 ring-indigo-600/10'
-                              : 'border-slate-200 hover:border-slate-300 bg-white'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2.5">
-                            <input
-                              type="radio"
-                              name="delivery-agent"
-                              value={agent.id}
-                              checked={selectedAgentId === agent.id}
-                              onChange={() => setSelectedAgentId(agent.id)}
-                              className="w-3.5 h-3.5 text-indigo-600 focus:ring-indigo-500"
-                            />
-                            <div>
-                              <span className="text-xs font-bold text-slate-900 block leading-tight">
-                                {agent.name}
-                              </span>
-                              <span className="text-[10px] text-slate-500 block">
-                                {agent.phone} • {agent.vehicleType || 'Bike'}
-                              </span>
-                            </div>
-                          </div>
-
-                          <span
-                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                              agent.status === 'active'
-                                ? 'bg-emerald-50 text-emerald-800'
-                                : 'bg-slate-100 text-slate-600'
+                    {deliveryAgents.length === 0 ? (
+                      <div className="p-3 bg-[#FFFBEB] border border-[#FDE68A] rounded-2xl text-xs font-semibold text-[#92400E]">
+                        No delivery rider added in User section yet.
+                      </div>
+                    ) : (
+                      <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
+                        {deliveryAgents.map((agent) => (
+                          <div
+                            key={agent.id}
+                            onClick={() => setSelectedAgentId(agent.id)}
+                            className={`flex items-center justify-between p-3 rounded-2xl border cursor-pointer transition-all ${
+                              selectedAgentId === agent.id
+                                ? 'border-[#2563EB] bg-[#EFF6FF]/40 ring-1 ring-[#2563EB]'
+                                : 'border-[#E5E7EB] hover:border-[#D1D5DB] bg-white'
                             }`}
                           >
-                            {agent.status}
-                          </span>
-                        </label>
-                      ))}
-                    </div>
-                  )}
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <input
+                                type="radio"
+                                name="kitchen-delivery-rider"
+                                checked={selectedAgentId === agent.id}
+                                onChange={() => setSelectedAgentId(agent.id)}
+                                className="w-4 h-4 text-[#2563EB] focus:ring-[#2563EB]"
+                              />
+                              <div className="min-w-0">
+                                <span className="text-xs font-black text-[#111827] block truncate">
+                                  {agent.name}
+                                </span>
+                                <span className="text-[11px] text-[#6B7280] block truncate">
+                                  {agent.vehicleType || 'Electric Scooter'}
+                                  {agent.vehicleNumber ? ` · ${agent.vehicleNumber}` : ''}
+                                </span>
+                              </div>
+                            </div>
+
+                            <button
+                              type="button"
+                              disabled={isDispatching}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedAgentId(agent.id);
+                                handleConfirmDispatch(agent);
+                              }}
+                              className="px-3 py-1.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-[11px] rounded-xl transition-all shrink-0 cursor-pointer"
+                            >
+                              Assign &amp; Send
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Actions Footer */}
+                <div className="pt-3 border-t border-[#F3F4F6] flex items-center justify-between gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={isDispatching}
+                    onClick={() => handleConfirmDispatch(null)}
+                    className="text-xs font-semibold text-[#6B7280] hover:text-[#111827] underline cursor-pointer"
+                  >
+                    Dispatch unassigned
+                  </button>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedOrderForDispatch(null)}
+                      className="px-4 py-2 bg-[#F3F4F6] hover:bg-[#E5E7EB] text-[#111827] font-bold text-xs rounded-xl transition-all cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isDispatching}
+                      onClick={() => handleConfirmDispatch()}
+                      className="px-4 py-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs rounded-xl transition-all flex items-center gap-1.5 active:scale-95 cursor-pointer disabled:opacity-50"
+                      id="confirm-dispatch-btn"
+                    >
+                      <Bike className="w-3.5 h-3.5" />
+                      <span>{isDispatching ? 'Sending...' : 'Confirm & Send'}</span>
+                    </button>
+                  </div>
                 </div>
               </div>
-
-              {/* Actions Footer */}
-              <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setSelectedOrderForDispatch(null)}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition-all cursor-pointer"
-                >
-                  Cancel
-                </button>
-
-                <button
-                  type="button"
-                  disabled={isDispatching}
-                  onClick={handleConfirmDispatch}
-                  className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl shadow-xs transition-all flex items-center gap-1.5 active:scale-95 cursor-pointer disabled:opacity-50"
-                  id="confirm-dispatch-btn"
-                >
-                  <Bike className="w-3.5 h-3.5" />
-                  <span>{isDispatching ? 'Dispatching...' : 'Confirm & Send to Delivery Agent'}</span>
-                </button>
-              </div>
             </div>
-          </div>
-        );
-      })()}
+          );
+        })()}
     </div>
   );
 };

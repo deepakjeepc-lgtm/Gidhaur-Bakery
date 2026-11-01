@@ -23,6 +23,8 @@ import { Product, ProductVariant, ProductExtra } from '../types';
 import { useCart } from '../context/CartContext';
 import { triggerHaptic } from '../utils/haptics';
 import { lockBodyScroll, unlockBodyScroll } from '../utils/scrollLock';
+import { getRewardRules, calculateProductCoins } from './customerUserHelper';
+import { GBCoin } from './GBCoin';
 
 interface ProductModalProps {
   product: Product | null;
@@ -734,6 +736,19 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                 </span>
               </div>
             </div>
+
+            {/* Loyalty Coin Cashback Teaser Badge */}
+            {(() => {
+              const rules = getRewardRules();
+              const earnCoins = calculateProductCoins(currentPrice * selectedQty, rules);
+              if (!rules.enabled || earnCoins <= 0) return null;
+              return (
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[10px] bg-amber-50 border border-amber-200/80 text-[11px] font-bold text-amber-800 shadow-2xs">
+                  <GBCoin className="w-[18px] h-[18px] object-contain inline-block shrink-0" />
+                  <span>Earn {earnCoins} Coins (₹{earnCoins} Cashback)</span>
+                </div>
+              );
+            })()}
 
             {/* Realistic & High-Contrast Description */}
             <p className="text-xs sm:text-sm text-slate-700 leading-relaxed font-normal">

@@ -1,7 +1,9 @@
-import { doc, writeBatch, serverTimestamp } from 'firebase/firestore';
-import { db } from '../firebase/config';
 import { Product, Order } from '../types';
-import { getSanitizedCachedProducts } from './productService';
+import {
+  getSanitizedCachedProducts,
+  saveProductsToIndexedDB,
+  recordStockOverrides,
+} from './productService';
 
 const STORAGE_KEY_CACHED_PRODUCTS = 'swadeep_cached_products';
 const STORAGE_KEY_DEDUCTED_ORDERS = 'swadeep_deducted_order_ids';
@@ -55,65 +57,10 @@ export function isItemOutOfStock(product: Product): boolean {
   return !product.available || getProductStock(product) <= 0;
 }
 
-// In-memory debounce queue to batch rapid stock updates and avoid burning write quotas
-interface PendingStockUpdate {
-  stockQuantity: number;
-  available: boolean;
-  lowStockThreshold?: number;
-}
-
-const pendingUpdatesQueue = new Map<string, PendingStockUpdate>();
-let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-
-function flushPendingUpdatesToFirestore() {
-  if (pendingUpdatesQueue.size === 0) return;
-
-  const updatesToFlush = new Map(pendingUpdatesQueue);
-  pendingUpdatesQueue.clear();
-
-  try {
-    const batch = writeBatch(db);
-    updatesToFlush.forEach((update, productId) => {
-      const ref = doc(db, 'products', productId);
-      batch.update(ref, {
-        stockQuantity: update.stockQuantity,
-        available: update.available,
-        ...(typeof update.lowStockThreshold === 'number' ? { lowStockThreshold: update.lowStockThreshold } : {}),
-        lastStockUpdated: new Date().toISOString(),
-        updatedAt: serverTimestamp(),
-      });
-    });
-
-    batch.commit().catch((err) => {
-      console.warn('Batch stock update to Firestore note (persisted locally):', err?.message || err);
-    });
-  } catch (err) {
-    console.warn('Could not batch write to Firestore (stored locally):', err);
+function resolveCatalogSource(fallbackCatalog?: Product[]): Product[] {
+  if (Array.isArray(fallbackCatalog) && fallbackCatalog.length > 0) {
+    return fallbackCatalog;
   }
-}
-
-function scheduleDebouncedFirestoreFlush() {
-  if (debounceTimer) {
-    clearTimeout(debounceTimer);
-  }
-  debounceTimer = setTimeout(() => {
-    flushPendingUpdatesToFirestore();
-  }, 1000);
-}
-
-/**
- * Optimistically updates a product's stock quantity and availability
- */
-export function updateProductStockQuantity(
-  productId: string,
-  newQuantity: number,
-  overrideAvailable?: boolean,
-  customThreshold?: number,
-  fallbackCatalog?: Product[]
-): Product[] {
-  const targetQty = Math.max(0, Math.round(newQuantity));
-  const newAvailable = overrideAvailable !== undefined ? overrideAvailable : targetQty > 0;
-
   let currentProducts = getSanitizedCachedProducts();
   if (!currentProducts || currentProducts.length === 0) {
     try {
@@ -126,11 +73,36 @@ export function updateProductStockQuantity(
       }
     } catch {}
   }
+  return currentProducts || [];
+}
 
-  // If still empty, use fallbackCatalog passed from caller component
-  if ((!currentProducts || currentProducts.length === 0) && Array.isArray(fallbackCatalog) && fallbackCatalog.length > 0) {
-    currentProducts = fallbackCatalog;
-  }
+/**
+ * Optimistically updates a product's stock quantity and availability
+ * and persists across localStorage overrides, IndexedDB, and server disk store (0 Firestore writes)
+ */
+export function updateProductStockQuantity(
+  productId: string,
+  newQuantity: number,
+  overrideAvailable?: boolean,
+  customThreshold?: number,
+  fallbackCatalog?: Product[]
+): Product[] {
+  const targetQty = Math.max(0, Math.round(newQuantity));
+  const newAvailable = overrideAvailable !== undefined ? overrideAvailable : targetQty > 0;
+  const nowIso = new Date().toISOString();
+
+  // 1. Immediately record stock override in localStorage so any reload or IndexedDB read preserves it
+  recordStockOverrides([
+    {
+      id: productId,
+      stockQuantity: targetQty,
+      available: newAvailable,
+      lowStockThreshold: customThreshold,
+      lastStockUpdated: nowIso,
+    },
+  ]);
+
+  const currentProducts = resolveCatalogSource(fallbackCatalog);
 
   // Safety protection: Never wipe out catalog to 0 if cache reading had a transient glitch
   if (!currentProducts || currentProducts.length === 0) {
@@ -145,28 +117,30 @@ export function updateProductStockQuantity(
         stockQuantity: targetQty,
         available: newAvailable,
         ...(typeof customThreshold === 'number' ? { lowStockThreshold: customThreshold } : {}),
-        lastStockUpdated: new Date().toISOString(),
+        lastStockUpdated: nowIso,
       };
     }
     return p;
   });
 
-  // 1. Immediately save to localStorage for instant persistence
+  // 2. Immediately save to localStorage and IndexedDB for permanent persistence across reloads
   try {
     localStorage.setItem(STORAGE_KEY_CACHED_PRODUCTS, JSON.stringify(updatedProducts));
   } catch {}
+  saveProductsToIndexedDB(updatedProducts).catch(() => {});
 
-  // 2. Broadcast custom event for 0ms reactive UI updates across all components
+  // 3. Broadcast custom event for 0ms reactive UI updates across all components
   try {
     window.dispatchEvent(
       new CustomEvent('swadeep_products_updated', { detail: updatedProducts })
     );
   } catch {}
 
-  // 3. Immediately persist to server disk store
+  // 4. Immediately persist to server disk store with keepalive so reload never cancels it
   fetch('/api/products/batch-stock', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    keepalive: true,
     body: JSON.stringify({
       updates: [
         {
@@ -178,14 +152,6 @@ export function updateProductStockQuantity(
       ],
     }),
   }).catch(() => {});
-
-  // 4. Queue update for debounced Firestore batch write
-  pendingUpdatesQueue.set(productId, {
-    stockQuantity: targetQty,
-    available: newAvailable,
-    lowStockThreshold: customThreshold,
-  });
-  scheduleDebouncedFirestoreFlush();
 
   return updatedProducts;
 }
@@ -199,34 +165,18 @@ export function bulkUpdateInventory(
   quantityValue?: number,
   fallbackCatalog?: Product[]
 ): Product[] {
-  if (!productIds || productIds.length === 0) return getSanitizedCachedProducts();
+  const currentProducts = resolveCatalogSource(fallbackCatalog);
+  if (!productIds || productIds.length === 0) return currentProducts;
+  if (!currentProducts || currentProducts.length === 0) return [];
 
   const idSet = new Set(productIds);
-  let currentProducts = getSanitizedCachedProducts();
-  if (!currentProducts || currentProducts.length === 0) {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY_CACHED_PRODUCTS);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          currentProducts = parsed;
-        }
-      }
-    } catch {}
-  }
-
-  if ((!currentProducts || currentProducts.length === 0) && Array.isArray(fallbackCatalog) && fallbackCatalog.length > 0) {
-    currentProducts = fallbackCatalog;
-  }
-
-  if (!currentProducts || currentProducts.length === 0) {
-    return [];
-  }
+  const nowIso = new Date().toISOString();
 
   const batchUpdatesPayload: Array<{
     id: string;
     stockQuantity: number;
     available: boolean;
+    lastStockUpdated: string;
   }> = [];
 
   const updatedProducts = currentProducts.map((p) => {
@@ -249,42 +199,41 @@ export function bulkUpdateInventory(
       newQty = 0;
     }
 
-    pendingUpdatesQueue.set(p.id, {
-      stockQuantity: newQty,
-      available: newAvail,
-    });
-
     batchUpdatesPayload.push({
       id: p.id,
       stockQuantity: newQty,
       available: newAvail,
+      lastStockUpdated: nowIso,
     });
 
     return {
       ...p,
       stockQuantity: newQty,
       available: newAvail,
-      lastStockUpdated: new Date().toISOString(),
+      lastStockUpdated: nowIso,
     };
   });
 
-  // Persist to server disk store
   if (batchUpdatesPayload.length > 0) {
+    recordStockOverrides(batchUpdatesPayload);
+
+    // Persist to server disk store with keepalive
     fetch('/api/products/batch-stock', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      keepalive: true,
       body: JSON.stringify({ updates: batchUpdatesPayload }),
     }).catch(() => {});
   }
 
   try {
     localStorage.setItem(STORAGE_KEY_CACHED_PRODUCTS, JSON.stringify(updatedProducts));
+    saveProductsToIndexedDB(updatedProducts).catch(() => {});
     window.dispatchEvent(
       new CustomEvent('swadeep_products_updated', { detail: updatedProducts })
     );
   } catch {}
 
-  scheduleDebouncedFirestoreFlush();
   return updatedProducts;
 }
 
@@ -310,7 +259,14 @@ export function deductStockForAcceptedOrder(order: Order): Product[] {
   if (currentProducts.length === 0) return [];
 
   let hasChanged = false;
+  const nowIso = new Date().toISOString();
   const updatedProducts = [...currentProducts];
+  const batchUpdatesPayload: Array<{
+    id: string;
+    stockQuantity: number;
+    available: boolean;
+    lastStockUpdated: string;
+  }> = [];
 
   order.items.forEach((item) => {
     const itemQty = Math.max(1, Number(item.quantity) || 1);
@@ -326,12 +282,14 @@ export function deductStockForAcceptedOrder(order: Order): Product[] {
         ...prod,
         stockQuantity: remainingStock,
         available: isNowAvailable,
-        lastStockUpdated: new Date().toISOString(),
+        lastStockUpdated: nowIso,
       };
 
-      pendingUpdatesQueue.set(prod.id, {
+      batchUpdatesPayload.push({
+        id: prod.id,
         stockQuantity: remainingStock,
         available: isNowAvailable,
+        lastStockUpdated: nowIso,
       });
 
       hasChanged = true;
@@ -342,14 +300,21 @@ export function deductStockForAcceptedOrder(order: Order): Product[] {
   recordOrderDeducted(orderIdentifier);
 
   if (hasChanged) {
+    recordStockOverrides(batchUpdatesPayload);
     try {
       localStorage.setItem(STORAGE_KEY_CACHED_PRODUCTS, JSON.stringify(updatedProducts));
+      saveProductsToIndexedDB(updatedProducts).catch(() => {});
       window.dispatchEvent(
         new CustomEvent('swadeep_products_updated', { detail: updatedProducts })
       );
     } catch {}
 
-    scheduleDebouncedFirestoreFlush();
+    fetch('/api/products/batch-stock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      keepalive: true,
+      body: JSON.stringify({ updates: batchUpdatesPayload }),
+    }).catch(() => {});
   }
 
   return updatedProducts;

@@ -654,66 +654,87 @@ export const ProductFormScreen: React.FC<ProductFormScreenProps> = memo(({
 
     try {
       triggerHaptic('success');
-      onSave({
+      await onSave({
         id: product?.id,
         productPayload,
         isFeatured,
       });
+      if (!product) {
+        setName('');
+        setDescription('');
+        setBasePrice('');
+        setImages([]);
+        setImageFit('cover');
+        setImageFits({});
+        setAvailable(true);
+        setIsVegetarian(true);
+        setIsNonFood(false);
+        setIsFeatured(false);
+        setHasPrepTime(false);
+        setPrepTimeMinutes('');
+        setVariantMode('single');
+        setVariants([]);
+        setVariantPresetType('sizes');
+        setVariantCustomLabel('');
+        setShowVariantsSeparately(false);
+        setSelectedExtras([]);
+      }
       onBack();
     } catch (err: any) {
       console.error('Error saving product:', err);
       setFormError(err?.message || 'Failed to save product. Please try again.');
+    } finally {
       setIsSubmitting(false);
     }
   };
 
   return (
     <div className="space-y-4 pb-12">
-      {/* Top Sticky Header Bar (Curator Console Style) */}
-      <div className="bg-[#0A0A0A] sticky top-14 z-30 rounded-md border border-[#27272A] p-3.5 sm:p-4">
+      {/* Top Sticky Header Bar (Apple Solid Bento Header) */}
+      <div className="bg-[#FFFFFF] backdrop-blur-none sticky top-14 z-30 rounded-[16px] border border-[#E5E5EA] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-3.5 sm:p-4">
         <div className="flex items-center justify-between gap-3 max-w-4xl mx-auto">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={onBack}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm bg-[#18181B] hover:bg-[#242427] border border-[#27272A] hover:border-[#FFFFFF] font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-[#FFFFFF] cursor-pointer shrink-0"
+              className="inline-flex items-center gap-1.5 bg-[#F2F2F7] hover:bg-[#E5E5EA] text-[#1D1D1F] font-semibold text-[13px] tracking-[-0.01em] px-3.5 py-1.5 rounded-[8px] border border-[#E5E5EA] active:scale-[0.98] transition-all cursor-pointer shrink-0"
               id="product-form-back-btn"
               title="Back to Catalog"
             >
-              <ArrowLeft className="w-3.5 h-3.5 text-[#A1A1AA]" />
-              <span>BACK</span>
+              <ArrowLeft className="w-3.5 h-3.5 text-[#48484A]" />
+              <span>Back</span>
             </button>
 
-            <h2 className="font-bold text-sm sm:text-base uppercase tracking-[-0.02em] text-[#FFFFFF] truncate">
-              {product ? 'EDIT PRODUCT' : 'ADD PRODUCT'}
+            <h2 className="font-bold text-[22px] tracking-[-0.015em] text-[#1D1D1F] truncate">
+              {product ? 'Edit Product' : 'Add Product'}
             </h2>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0 font-mono">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={onBack}
-              className="hidden sm:inline-flex px-3.5 py-1.5 rounded-sm bg-[#18181B] hover:bg-[#242427] border border-[#27272A] text-[#A1A1AA] hover:text-[#FFFFFF] text-[11px] font-semibold uppercase tracking-[0.06em] cursor-pointer"
+              className="hidden sm:inline-flex bg-[#F2F2F7] hover:bg-[#E5E5EA] text-[#1D1D1F] font-semibold text-[13px] tracking-[-0.01em] px-3.5 py-1.5 rounded-[8px] border border-[#E5E5EA] active:scale-[0.98] transition-all cursor-pointer"
             >
-              CANCEL
+              Cancel
             </button>
 
             <button
               type="button"
               onClick={handleSubmit as any}
               disabled={isSubmitting || isCompressing}
-              className="px-4 py-1.5 rounded-sm bg-[#FF5500] hover:bg-[#e04b00] disabled:bg-[#27272A] disabled:text-[#71717A] text-[#FFFFFF] text-[11px] font-bold uppercase tracking-[0.06em] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="bg-[#007AFF] hover:bg-[#0066D6] disabled:opacity-50 text-white font-semibold text-[13px] tracking-[-0.01em] px-4 py-1.5 rounded-[8px] shadow-[0_1px_2px_rgba(0,122,255,0.2)] active:scale-[0.98] transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               id="save-product-top-btn"
             >
               {isSubmitting ? (
                 <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>SAVING...</span>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-white" />
+                  <span>Saving...</span>
                 </>
               ) : (
                 <>
-                  <Check className="w-3.5 h-3.5 stroke-[3]" />
-                  <span>{product ? 'UPDATE ITEM' : 'SAVE ITEM'}</span>
+                  <Check className="w-3.5 h-3.5 stroke-[2.5] text-white" />
+                  <span>{product ? 'Update Item' : 'Save Item'}</span>
                 </>
               )}
             </button>
@@ -724,27 +745,27 @@ export const ProductFormScreen: React.FC<ProductFormScreenProps> = memo(({
       {/* Main Form Body */}
       <form onSubmit={handleSubmit} className="max-w-4xl mx-auto space-y-4">
         {formError && (
-          <div className="p-3 rounded-sm bg-[#18181B] border border-[#EF4444] text-[#FFFFFF] text-xs font-mono flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0 text-[#EF4444]" />
-            <span className="font-semibold">{formError}</span>
+          <div className="p-3 rounded-[12px] bg-[#FF3B30]/10 border border-[#FF3B30]/25 text-[#D70015] text-[13px] font-semibold flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 text-[#D70015]" />
+            <span>{formError}</span>
           </div>
         )}
 
         {/* SECTION 01: PRODUCT DETAILS */}
-        <div className="bg-[#18181B] rounded-md p-4 sm:p-5 border border-[#27272A] space-y-4">
-          <div className="flex items-center justify-between pb-3 border-b border-[#27272A]">
-            <span className="text-xs font-bold uppercase tracking-[-0.02em] text-[#FFFFFF] flex items-center gap-2">
-              <span className="w-2 h-2 rounded-xs bg-[#FF5500]" />
-              01. PRODUCT DETAILS
+        <div className="bg-[#FFFFFF] backdrop-blur-none rounded-[16px] p-4 sm:p-5 border border-[#E5E5EA] shadow-[0_1px_2px_rgba(0,0,0,0.04)] space-y-4">
+          <div className="flex items-center justify-between pb-3 border-b border-[#E5E5EA]">
+            <span className="text-[16px] font-bold text-[#1D1D1F] tracking-[-0.015em] flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-[#007AFF]" />
+              01. Product Details
             </span>
-            <span className="text-[11px] font-mono font-semibold uppercase tracking-[0.06em] px-2 py-0.5 rounded-sm bg-[#0A0A0A] border border-[#27272A] text-[#A1A1AA]">
-              REQUIRED
+            <span className="text-[12px] font-semibold px-2 py-0.5 rounded-[6px] bg-[#F2F2F7] border border-[#E5E5EA] text-[#1D1D1F]">
+              Required
             </span>
           </div>
 
           <div>
-            <label className="block font-mono text-[11px] font-bold uppercase tracking-[0.06em] text-[#A1A1AA] mb-1.5">
-              PRODUCT TITLE / ITEM NAME *
+            <label className="block font-semibold text-[12px] text-[#1D1D1F] mb-1.5">
+              Product Title / Item Name *
             </label>
             <input
               type="text"
@@ -752,26 +773,26 @@ export const ProductFormScreen: React.FC<ProductFormScreenProps> = memo(({
               placeholder="e.g. Farmhouse Special Pizza, Choco Lava Cake"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-sm bg-[#0A0A0A] border border-[#27272A] focus:border-[#FFFFFF] text-xs font-semibold text-[#FFFFFF] placeholder:text-[#71717A] focus:outline-none"
+              className="w-full px-3.5 py-2.5 rounded-[8px] bg-[#FFFFFF] border border-[#D1D1D6] focus:border-[#007AFF] text-[13px] font-medium text-[#1D1D1F] placeholder:text-[#8E8E93] focus:outline-none"
             />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block font-mono text-[11px] font-bold uppercase tracking-[0.06em] text-[#A1A1AA] mb-1.5">
-                CATEGORY *
+              <label className="block font-semibold text-[12px] text-[#1D1D1F] mb-1.5">
+                Category *
               </label>
               <select
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-sm bg-[#0A0A0A] border border-[#27272A] focus:border-[#FFFFFF] text-xs font-bold text-[#FFFFFF] focus:outline-none cursor-pointer"
+                className="w-full px-3.5 py-2.5 rounded-[8px] bg-[#FFFFFF] border border-[#D1D1D6] focus:border-[#007AFF] text-[13px] font-medium text-[#1D1D1F] focus:outline-none cursor-pointer"
               >
                 {categories.map((cat) => (
-                  <option key={cat} value={cat} className="bg-[#0A0A0A] text-[#FFFFFF]">
+                  <option key={cat} value={cat} className="bg-[#FFFFFF] text-[#1D1D1F]">
                     {cat}
                   </option>
                 ))}
-                <option value="Custom" className="bg-[#0A0A0A] text-[#FF5500]">+ Custom Category</option>
+                <option value="Custom" className="bg-[#FFFFFF] text-[#007AFF]">+ Custom Category</option>
               </select>
               {category === 'Custom' && (
                 <input
@@ -780,17 +801,17 @@ export const ProductFormScreen: React.FC<ProductFormScreenProps> = memo(({
                   placeholder="Enter custom category name"
                   value={customCategory}
                   onChange={(e) => setCustomCategory(e.target.value)}
-                  className="mt-2 w-full px-3.5 py-2 rounded-sm bg-[#0A0A0A] border border-[#27272A] focus:border-[#FFFFFF] text-xs font-semibold text-[#FFFFFF] placeholder:text-[#71717A] focus:outline-none"
+                  className="mt-2 w-full px-3.5 py-2 rounded-[8px] bg-[#FFFFFF] border border-[#D1D1D6] focus:border-[#007AFF] text-[13px] font-medium text-[#1D1D1F] placeholder:text-[#8E8E93] focus:outline-none"
                 />
               )}
             </div>
 
             <div>
-              <label className="block font-mono text-[11px] font-bold uppercase tracking-[0.06em] text-[#A1A1AA] mb-1.5">
-                BASE PRICE (₹) *
+              <label className="block font-semibold text-[12px] text-[#1D1D1F] mb-1.5">
+                Base Price (₹) *
               </label>
               <div className="relative">
-                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#A1A1AA] font-mono font-bold text-xs select-none">
+                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#48484A] font-semibold text-[12px] select-none">
                   ₹
                 </span>
                 <input
@@ -800,95 +821,95 @@ export const ProductFormScreen: React.FC<ProductFormScreenProps> = memo(({
                   placeholder="199"
                   value={basePrice}
                   onChange={(e) => setBasePrice(e.target.value === '' ? '' : Number(e.target.value))}
-                  className="w-full pl-8 pr-3.5 py-2.5 rounded-sm bg-[#0A0A0A] border border-[#27272A] focus:border-[#FFFFFF] text-xs font-mono font-bold text-[#FFFFFF] placeholder:text-[#71717A] focus:outline-none"
+                  className="w-full pl-8 pr-3.5 py-2.5 rounded-[8px] bg-[#FFFFFF] border border-[#D1D1D6] focus:border-[#007AFF] text-[13px] font-medium text-[#1D1D1F] placeholder:text-[#8E8E93] focus:outline-none"
                 />
               </div>
             </div>
           </div>
 
           {/* Quick Status Toggles */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-1 font-mono">
-            <label className={`p-3 rounded-sm border flex items-center justify-between cursor-pointer ${
-              isNonFood ? 'bg-[#242427] text-[#FFFFFF] border-[#FFFFFF]' : 'bg-[#0A0A0A] hover:border-[#3F3F46] border-[#27272A] text-[#A1A1AA]'
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-1">
+            <label className={`p-3 rounded-[10px] border flex items-center justify-between cursor-pointer transition-all ${
+              isNonFood ? 'bg-[#F2F7FF] text-[#007AFF] border-2 border-[#007AFF] font-semibold' : 'bg-[#FFFFFF] hover:border-[#D1D1D6] border-[#E5E5EA] text-[#1D1D1F]'
             }`}>
-              <span className="text-[11px] font-bold uppercase tracking-[0.06em] flex items-center gap-1.5">
+              <span className="text-[12px] font-semibold flex items-center gap-1.5">
                 <Package className="w-3.5 h-3.5" />
-                <span>NON-FOOD</span>
+                <span>Non-Food</span>
               </span>
               <input
                 type="checkbox"
                 checked={isNonFood}
                 onChange={(e) => setIsNonFood(e.target.checked)}
-                className="w-4 h-4 accent-[#FF5500] cursor-pointer"
+                className="w-4 h-4 accent-[#007AFF] cursor-pointer"
               />
             </label>
 
-            <label className={`p-3 rounded-sm border flex items-center justify-between ${
+            <label className={`p-3 rounded-[10px] border flex items-center justify-between transition-all ${
               isNonFood
-                ? 'bg-[#0A0A0A] border-[#27272A] opacity-40 cursor-not-allowed text-[#71717A]'
+                ? 'bg-[#F2F2F7] border-[#E5E5EA] opacity-40 cursor-not-allowed text-[#8E8E93]'
                 : isVegetarian
-                ? 'bg-[#10B981]/10 border-[#10B981] cursor-pointer text-[#10B981]'
-                : 'bg-[#0A0A0A] hover:border-[#3F3F46] border-[#27272A] cursor-pointer text-[#A1A1AA]'
+                ? 'bg-[#34C759]/10 border-[#34C759]/25 cursor-pointer text-[#248A3D] font-semibold'
+                : 'bg-[#FFFFFF] hover:border-[#D1D1D6] border-[#E5E5EA] cursor-pointer text-[#1D1D1F]'
             }`}>
-              <span className="text-[11px] font-bold uppercase tracking-[0.06em] flex items-center gap-1.5">
-                <Leaf className="w-3.5 h-3.5 text-[#10B981]" />
-                <span>PURE VEG</span>
+              <span className="text-[12px] font-semibold flex items-center gap-1.5">
+                <Leaf className="w-3.5 h-3.5 text-[#34C759]" />
+                <span>Pure Veg</span>
               </span>
               <input
                 type="checkbox"
                 disabled={isNonFood}
                 checked={!isNonFood && isVegetarian}
                 onChange={(e) => setIsVegetarian(e.target.checked)}
-                className="w-4 h-4 accent-[#10B981] cursor-pointer disabled:cursor-not-allowed"
+                className="w-4 h-4 accent-[#34C759] cursor-pointer disabled:cursor-not-allowed"
               />
             </label>
 
-            <label className={`p-3 rounded-sm border flex items-center justify-between cursor-pointer ${
+            <label className={`p-3 rounded-[10px] border flex items-center justify-between cursor-pointer transition-all ${
               available
-                ? 'bg-[#10B981]/10 border-[#10B981] text-[#10B981]'
-                : 'bg-[#EF4444]/10 border-[#EF4444] text-[#EF4444]'
+                ? 'bg-[#34C759]/10 border-[#34C759]/25 text-[#248A3D]'
+                : 'bg-[#FF3B30]/10 border-[#FF3B30]/25 text-[#D70015]'
             }`}>
-              <span className="text-[11px] font-bold uppercase tracking-[0.06em]">
-                {available ? 'IN STOCK' : 'SOLD OUT'}
+              <span className="text-[12px] font-semibold">
+                {available ? 'In Stock' : 'Sold Out'}
               </span>
               <input
                 type="checkbox"
                 checked={available}
                 onChange={(e) => setAvailable(e.target.checked)}
-                className="w-4 h-4 accent-[#10B981] cursor-pointer"
+                className="w-4 h-4 accent-[#34C759] cursor-pointer"
               />
             </label>
 
-            <label className={`p-3 rounded-sm border flex items-center justify-between cursor-pointer ${
+            <label className={`p-3 rounded-[10px] border flex items-center justify-between cursor-pointer transition-all ${
               isFeatured
-                ? 'bg-[#F59E0B]/15 border-[#F59E0B] text-[#F59E0B]'
-                : 'bg-[#0A0A0A] hover:border-[#3F3F46] border-[#27272A] text-[#A1A1AA]'
+                ? 'bg-[#FF9500]/10 border-[#FF9500]/25 text-[#C96F00]'
+                : 'bg-[#FFFFFF] hover:border-[#D1D1D6] border-[#E5E5EA] text-[#1D1D1F]'
             }`}>
-              <span className="text-[11px] font-bold uppercase tracking-[0.06em] flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-[#F59E0B]" />
-                <span>FEATURED</span>
+              <span className="text-[12px] font-semibold flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-[#FF9500]" />
+                <span>Featured</span>
               </span>
               <input
                 type="checkbox"
                 checked={isFeatured}
                 onChange={(e) => setIsFeatured(e.target.checked)}
-                className="w-4 h-4 accent-[#F59E0B] cursor-pointer"
+                className="w-4 h-4 accent-[#FF9500] cursor-pointer"
               />
             </label>
           </div>
 
           {/* Preparation Time */}
-          <div className="p-3 rounded-sm bg-[#0A0A0A] border border-[#27272A] flex flex-wrap items-center justify-between gap-3 font-mono">
+          <div className="p-3 rounded-[12px] bg-[#F2F2F7] border border-[#E5E5EA] flex flex-wrap items-center justify-between gap-3">
             <label className="flex items-center gap-2 cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={hasPrepTime}
                 onChange={(e) => setHasPrepTime(e.target.checked)}
-                className="w-4 h-4 accent-[#FF5500] cursor-pointer"
+                className="w-4 h-4 accent-[#007AFF] cursor-pointer"
               />
-              <span className="text-[11px] font-bold uppercase tracking-[0.06em] text-[#FFFFFF] flex items-center gap-1.5">
-                <Clock className="w-3.5 h-3.5 text-[#FF5500]" />
-                <span>KITCHEN PREP TIME</span>
+              <span className="text-[12px] font-semibold text-[#1D1D1F] flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5 text-[#007AFF]" />
+                <span>Kitchen Prep Time</span>
               </span>
             </label>
 
@@ -900,48 +921,48 @@ export const ProductFormScreen: React.FC<ProductFormScreenProps> = memo(({
                   max="120"
                   value={prepTimeMinutes}
                   onChange={(e) => setPrepTimeMinutes(e.target.value === '' ? '' : Number(e.target.value))}
-                  className="w-20 px-2.5 py-1 rounded-sm bg-[#18181B] border border-[#27272A] text-xs font-mono font-bold text-[#FFFFFF] focus:outline-none focus:border-[#FFFFFF]"
+                  className="w-20 px-2.5 py-1 rounded-[8px] bg-[#FFFFFF] border border-[#D1D1D6] text-[13px] font-medium text-[#1D1D1F] focus:outline-none focus:border-[#007AFF]"
                 />
-                <span className="text-[11px] font-mono uppercase tracking-[0.06em] text-[#A1A1AA]">MINUTES</span>
+                <span className="text-[12px] font-semibold text-[#48484A]">Minutes</span>
               </div>
             )}
           </div>
 
           <div>
-            <label className="block font-mono text-[11px] font-bold uppercase tracking-[0.06em] text-[#A1A1AA] mb-1.5">
-              DESCRIPTION / INGREDIENTS (OPTIONAL)
+            <label className="block font-semibold text-[12px] text-[#1D1D1F] mb-1.5">
+              Description / Ingredients (Optional)
             </label>
             <textarea
               rows={2}
               placeholder="Ingredients or product description..."
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-sm bg-[#0A0A0A] border border-[#27272A] focus:border-[#FFFFFF] text-xs font-medium text-[#FFFFFF] placeholder:text-[#71717A] focus:outline-none"
+              className="w-full px-3.5 py-2.5 rounded-[8px] bg-[#FFFFFF] border border-[#D1D1D6] focus:border-[#007AFF] text-[13px] font-medium text-[#1D1D1F] placeholder:text-[#8E8E93] focus:outline-none"
             />
           </div>
         </div>
 
         {/* SECTION 02: PORTIONS & SIZES */}
-        <div className="bg-[#18181B] rounded-md p-4 sm:p-5 border border-[#27272A] space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#27272A]">
-            <span className="text-xs font-bold uppercase tracking-[-0.02em] text-[#FFFFFF] flex items-center gap-2">
-              <span className="w-2 h-2 rounded-xs bg-[#FF5500]" />
-              02. PORTIONS &amp; SIZES
+        <div className="bg-[#FFFFFF] backdrop-blur-none rounded-[16px] p-4 sm:p-5 border border-[#E5E5EA] shadow-[0_1px_2px_rgba(0,0,0,0.04)] space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#E5E5EA]">
+            <span className="text-[16px] font-bold text-[#1D1D1F] tracking-[-0.015em] flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-[#007AFF]" />
+              02. Portions &amp; Sizes
             </span>
 
-            <div className="inline-flex rounded-sm border border-[#27272A] bg-[#0A0A0A] p-0.5 self-start sm:self-auto font-mono">
+            <div className="inline-flex rounded-[9px] bg-[#E5E5EA]/70 p-1 self-start sm:self-auto">
               <button
                 type="button"
                 onClick={() => {
                   setVariantMode('single');
                 }}
-                className={`px-3 py-1.5 rounded-xs text-[11px] font-bold uppercase tracking-[0.06em] cursor-pointer ${
+                className={`px-3.5 py-1 rounded-[7px] text-[13px] tracking-[-0.01em] cursor-pointer transition-all ${
                   variantMode === 'single'
-                    ? 'bg-[#FFFFFF] text-[#0A0A0A]'
-                    : 'text-[#A1A1AA] hover:text-[#FFFFFF]'
+                    ? 'apple-seg-pill bg-[#FFFFFF] text-[#1D1D1F] font-bold shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                    : 'text-[#48484A] font-semibold hover:text-[#1D1D1F]'
                 }`}
               >
-                SINGLE PRICE
+                Single Price
               </button>
               <button
                 type="button"
@@ -949,126 +970,126 @@ export const ProductFormScreen: React.FC<ProductFormScreenProps> = memo(({
                   setVariantMode('size');
                   if (variants.length === 0) handleAddVariant();
                 }}
-                className={`px-3 py-1.5 rounded-xs text-[11px] font-bold uppercase tracking-[0.06em] cursor-pointer ${
+                className={`px-3.5 py-1 rounded-[7px] text-[13px] tracking-[-0.01em] cursor-pointer transition-all ${
                   variantMode === 'size'
-                    ? 'bg-[#FFFFFF] text-[#0A0A0A]'
-                    : 'text-[#A1A1AA] hover:text-[#FFFFFF]'
+                    ? 'apple-seg-pill bg-[#FFFFFF] text-[#1D1D1F] font-bold shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                    : 'text-[#48484A] font-semibold hover:text-[#1D1D1F]'
                 }`}
               >
-                NUMBERS / SIZES
+                Numbers / Sizes
               </button>
             </div>
           </div>
 
           {variantMode === 'single' ? (
-            <div className="p-3 rounded-sm bg-[#0A0A0A] border border-[#27272A] text-xs font-mono text-[#A1A1AA]">
-              FLAT PRICE: <strong className="text-[#FFFFFF]">₹{basePrice || 0}</strong>
+            <div className="p-3 rounded-[12px] bg-[#F2F2F7] border border-[#E5E5EA] text-[12px] font-semibold text-[#48484A]">
+              Price <strong className="font-bold text-[14px] text-[#1D1D1F]">₹{basePrice || 0}</strong>
             </div>
           ) : (
             <div className="space-y-4">
-              <div className="space-y-2 font-mono">
-                <span className="text-[11px] font-bold uppercase tracking-[0.06em] text-[#A1A1AA] block">
-                  PRESETS:
+              <div className="space-y-2">
+                <span className="text-[12px] font-semibold text-[#1D1D1F] block">
+                  Presets
                 </span>
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <button
                     type="button"
                     onClick={() => handleSelectPresetSizes('sizes')}
-                    className="px-2.5 py-1.5 rounded-sm bg-[#0A0A0A] hover:bg-[#242427] border border-[#27272A] hover:border-[#3F3F46] text-[#FFFFFF] text-[11px] font-bold uppercase tracking-[0.06em] flex items-center gap-1.5 cursor-pointer"
+                    className="px-3 py-1.5 rounded-[8px] bg-[#F2F2F7] hover:bg-[#E5E5EA] border border-[#E5E5EA] text-[#1D1D1F] text-[13px] font-semibold tracking-[-0.01em] flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Ruler className="w-3 h-3 text-[#FF5500]" />
-                    <span>S / M / L</span>
+                    <Ruler className="w-3.5 h-3.5 text-[#007AFF]" />
+                    <span>Small / Medium / Large</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleSelectPresetSizes('plates')}
-                    className="px-2.5 py-1.5 rounded-sm bg-[#0A0A0A] hover:bg-[#242427] border border-[#27272A] hover:border-[#3F3F46] text-[#FFFFFF] text-[11px] font-bold uppercase tracking-[0.06em] flex items-center gap-1.5 cursor-pointer"
+                    className="px-3 py-1.5 rounded-[8px] bg-[#F2F2F7] hover:bg-[#E5E5EA] border border-[#E5E5EA] text-[#1D1D1F] text-[13px] font-semibold tracking-[-0.01em] flex items-center gap-1.5 cursor-pointer"
                   >
-                    <UtensilsCrossed className="w-3 h-3 text-[#FF5500]" />
-                    <span>HALF / FULL</span>
+                    <UtensilsCrossed className="w-3.5 h-3.5 text-[#007AFF]" />
+                    <span>Half / Full</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleSelectPresetSizes('weights')}
-                    className="px-2.5 py-1.5 rounded-sm bg-[#0A0A0A] hover:bg-[#242427] border border-[#27272A] hover:border-[#3F3F46] text-[#FFFFFF] text-[11px] font-bold uppercase tracking-[0.06em] flex items-center gap-1.5 cursor-pointer"
+                    className="px-3 py-1.5 rounded-[8px] bg-[#F2F2F7] hover:bg-[#E5E5EA] border border-[#E5E5EA] text-[#1D1D1F] text-[13px] font-semibold tracking-[-0.01em] flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Scale className="w-3 h-3 text-[#FF5500]" />
-                    <span>250G / 500G / 1KG</span>
+                    <Scale className="w-3.5 h-3.5 text-[#007AFF]" />
+                    <span>250g / 500g / 1Kg</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleSelectPresetSizes('drinks')}
-                    className="px-2.5 py-1.5 rounded-sm bg-[#0A0A0A] hover:bg-[#242427] border border-[#27272A] hover:border-[#3F3F46] text-[#FFFFFF] text-[11px] font-bold uppercase tracking-[0.06em] flex items-center gap-1.5 cursor-pointer"
+                    className="px-3 py-1.5 rounded-[8px] bg-[#F2F2F7] hover:bg-[#E5E5EA] border border-[#E5E5EA] text-[#1D1D1F] text-[13px] font-semibold tracking-[-0.01em] flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Coffee className="w-3 h-3 text-[#FF5500]" />
-                    <span>250ML / 500ML</span>
+                    <Coffee className="w-3.5 h-3.5 text-[#007AFF]" />
+                    <span>250ml / 500ml</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleSelectPresetSizes('pieces')}
-                    className="px-2.5 py-1.5 rounded-sm bg-[#0A0A0A] hover:bg-[#242427] border border-[#27272A] hover:border-[#3F3F46] text-[#FFFFFF] text-[11px] font-bold uppercase tracking-[0.06em] flex items-center gap-1.5 cursor-pointer"
+                    className="px-3 py-1.5 rounded-[8px] bg-[#F2F2F7] hover:bg-[#E5E5EA] border border-[#E5E5EA] text-[#1D1D1F] text-[13px] font-semibold tracking-[-0.01em] flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Boxes className="w-3 h-3 text-[#FF5500]" />
-                    <span>PIECES (2, 4, 6)</span>
+                    <Boxes className="w-3.5 h-3.5 text-[#007AFF]" />
+                    <span>Pieces (2, 4, 6)</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleSelectPresetSizes('colors')}
-                    className="px-2.5 py-1.5 rounded-sm bg-[#0A0A0A] hover:bg-[#242427] border border-[#27272A] hover:border-[#3F3F46] text-[#FFFFFF] text-[11px] font-bold uppercase tracking-[0.06em] flex items-center gap-1.5 cursor-pointer"
+                    className="px-3 py-1.5 rounded-[8px] bg-[#F2F2F7] hover:bg-[#E5E5EA] border border-[#E5E5EA] text-[#1D1D1F] text-[13px] font-semibold tracking-[-0.01em] flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Palette className="w-3 h-3 text-[#FF5500]" />
-                    <span>COLORS</span>
+                    <Palette className="w-3.5 h-3.5 text-[#007AFF]" />
+                    <span>Colors</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleSelectPresetSizes('flavours')}
-                    className="px-2.5 py-1.5 rounded-sm bg-[#0A0A0A] hover:bg-[#242427] border border-[#27272A] hover:border-[#3F3F46] text-[#FFFFFF] text-[11px] font-bold uppercase tracking-[0.06em] flex items-center gap-1.5 cursor-pointer"
+                    className="px-3 py-1.5 rounded-[8px] bg-[#F2F2F7] hover:bg-[#E5E5EA] border border-[#E5E5EA] text-[#1D1D1F] text-[13px] font-semibold tracking-[-0.01em] flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Sparkles className="w-3 h-3 text-[#FF5500]" />
-                    <span>FLAVOURS</span>
+                    <Sparkles className="w-3.5 h-3.5 text-[#007AFF]" />
+                    <span>Flavours</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleSelectPresetSizes('numbers')}
-                    className="px-2.5 py-1.5 rounded-sm bg-[#0A0A0A] hover:bg-[#242427] border border-[#27272A] hover:border-[#3F3F46] text-[#FFFFFF] text-[11px] font-bold uppercase tracking-[0.06em] flex items-center gap-1.5 cursor-pointer"
+                    className="px-3 py-1.5 rounded-[8px] bg-[#F2F2F7] hover:bg-[#E5E5EA] border border-[#E5E5EA] text-[#1D1D1F] text-[13px] font-semibold tracking-[-0.01em] flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Hash className="w-3 h-3 text-[#FF5500]" />
-                    <span>NUMBERS (0..9)</span>
+                    <Hash className="w-3.5 h-3.5 text-[#007AFF]" />
+                    <span>Numbers (0–9)</span>
                   </button>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono">
-                <div className="p-3 rounded-sm bg-[#0A0A0A] border border-[#27272A] space-y-1.5">
-                  <label className="text-[11px] font-bold uppercase tracking-[0.06em] text-[#A1A1AA] flex items-center gap-1.5">
-                    <Tag className="w-3 h-3 text-[#FF5500]" />
-                    <span>OPTION SECTION TITLE:</span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="p-3 rounded-[12px] bg-[#F2F2F7] border border-[#E5E5EA] space-y-1.5">
+                  <label className="text-[12px] font-semibold text-[#1D1D1F] flex items-center gap-1.5">
+                    <Tag className="w-3.5 h-3.5 text-[#007AFF]" />
+                    <span>Option Section Title</span>
                   </label>
                   <input
                     type="text"
                     placeholder="e.g. Select Size:, Select Flavour:"
                     value={variantCustomLabel}
                     onChange={(e) => setVariantCustomLabel(e.target.value)}
-                    className="w-full px-3 py-1.5 rounded-sm bg-[#18181B] border border-[#27272A] text-xs font-bold text-[#FFFFFF] placeholder:text-[#71717A] focus:outline-none focus:border-[#FFFFFF]"
+                    className="w-full px-3 py-1.5 rounded-[8px] bg-[#FFFFFF] border border-[#D1D1D6] text-[13px] font-medium text-[#1D1D1F] placeholder:text-[#8E8E93] focus:outline-none focus:border-[#007AFF]"
                   />
                 </div>
 
-                <div className="p-3 rounded-sm bg-[#0A0A0A] border border-[#27272A] flex items-center justify-between">
-                  <span className="text-[11px] font-bold uppercase tracking-[0.06em] text-[#A1A1AA] pr-2">
-                    SHOW OPTIONS AS SEPARATE CARDS
+                <div className="p-3 rounded-[12px] bg-[#F2F2F7] border border-[#E5E5EA] flex items-center justify-between">
+                  <span className="text-[12px] font-semibold text-[#1D1D1F] pr-2">
+                    Show Options as Separate Cards
                   </span>
                   <button
                     type="button"
                     role="switch"
                     aria-checked={showVariantsSeparately}
                     onClick={() => setShowVariantsSeparately((prev) => !prev)}
-                    className={`px-3 py-1 rounded-sm border text-[11px] font-bold uppercase tracking-[0.06em] cursor-pointer ${
+                    className={`px-3 py-1 rounded-[8px] border text-[13px] font-semibold tracking-[-0.01em] cursor-pointer ${
                       showVariantsSeparately
-                        ? 'bg-[#FFFFFF] text-[#0A0A0A] border-[#FFFFFF]'
-                        : 'bg-[#18181B] text-[#71717A] border-[#27272A]'
+                        ? 'bg-[#007AFF] text-white border-[#007AFF]'
+                        : 'bg-[#FFFFFF] text-[#48484A] border-[#E5E5EA]'
                     }`}
                   >
-                    {showVariantsSeparately ? 'ENABLED' : 'DISABLED'}
+                    {showVariantsSeparately ? 'Enabled' : 'Disabled'}
                   </button>
                 </div>
               </div>
@@ -1077,15 +1098,15 @@ export const ProductFormScreen: React.FC<ProductFormScreenProps> = memo(({
                 {variants.map((variant, idx) => (
                   <div
                     key={idx}
-                    className={`p-2.5 rounded-sm border space-y-2 ${
+                    className={`p-2.5 rounded-[12px] border space-y-2 ${
                       variant.available === false
-                        ? 'bg-[#121212] border-[#EF4444]/40'
-                        : 'bg-[#0A0A0A] border-[#27272A]'
+                        ? 'bg-[#F2F2F7] border-[#FF3B30]/40'
+                        : 'bg-[#FFFFFF] border-[#E5E5EA]'
                     }`}
                   >
-                    <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap font-mono">
-                      <div className={`w-6 h-6 rounded-sm border flex items-center justify-center font-mono font-bold text-[11px] shrink-0 ${
-                        variant.available === false ? 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]' : 'bg-[#18181B] border-[#27272A] text-[#A1A1AA]'
+                    <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+                      <div className={`w-6 h-6 rounded-[6px] border flex items-center justify-center font-semibold text-[12px] shrink-0 ${
+                        variant.available === false ? 'bg-[#FF3B30]/10 border-[#FF3B30]/30 text-[#D70015]' : 'bg-[#F2F2F7] border-[#E5E5EA] text-[#1D1D1F]'
                       }`}>
                         {idx + 1}
                       </div>
@@ -1093,21 +1114,21 @@ export const ProductFormScreen: React.FC<ProductFormScreenProps> = memo(({
                       <div className="flex items-center gap-1.5 shrink-0">
                         {variant.imageUrl ? (
                           <div className="flex items-center gap-1.5">
-                            <div className="relative w-12 h-9 aspect-[4/3] rounded-sm overflow-hidden bg-[#18181B] border border-[#27272A] group shrink-0">
+                            <div className="relative w-12 h-9 aspect-[4/3] rounded-[6px] overflow-hidden bg-[#F2F2F7] border border-[#E5E5EA] group shrink-0">
                               <img
                                 src={variant.imageUrl}
                                 alt={variant.name || `Option ${idx + 1}`}
                                 loading="lazy"
                                 decoding="async"
                                 className={`w-full h-full ${
-                                  variant.imageFit === 'contain' ? 'object-contain p-0.5 bg-[#121212]' : 'object-cover'
+                                  variant.imageFit === 'contain' ? 'object-contain p-0.5 bg-[#FFFFFF]' : 'object-cover'
                                 }`}
                                 referrerPolicy="no-referrer"
                               />
                               <button
                                 type="button"
                                 onClick={() => handleUpdateVariant(idx, 'imageUrl', '')}
-                                className="absolute top-0 right-0 w-4 h-4 bg-[#0A0A0A]/90 hover:bg-[#EF4444] text-[#FFFFFF] flex items-center justify-center cursor-pointer"
+                                className="absolute top-0 right-0 w-4 h-4 bg-[#FF3B30] text-white flex items-center justify-center cursor-pointer"
                                 title="Remove photo"
                               >
                                 <X className="w-2.5 h-2.5" />
@@ -1123,19 +1144,19 @@ export const ProductFormScreen: React.FC<ProductFormScreenProps> = memo(({
                                   variant.imageFit === 'contain' ? 'cover' : 'contain'
                                 )
                               }
-                              className="px-2 py-1 rounded-sm bg-[#18181B] border border-[#27272A] hover:border-[#FFFFFF] text-[#FFFFFF] text-[10px] font-bold uppercase tracking-[0.06em] cursor-pointer"
+                              className="px-2.5 py-1 rounded-[6px] bg-[#F2F2F7] border border-[#E5E5EA] hover:bg-[#E5E5EA] text-[#1D1D1F] text-[13px] font-semibold tracking-[-0.01em] cursor-pointer"
                             >
-                              {variant.imageFit === 'contain' ? 'FIT' : 'FILL'}
+                              {variant.imageFit === 'contain' ? 'Fit' : 'Fill'}
                             </button>
                           </div>
                         ) : (
                           <div className="flex items-center gap-1">
                             <label
-                              className="w-7 h-7 rounded-sm bg-[#18181B] hover:border-[#FFFFFF] border border-[#27272A] text-[#A1A1AA] hover:text-[#FFFFFF] flex items-center justify-center cursor-pointer shrink-0"
+                              className="w-7 h-7 rounded-[6px] bg-[#F2F2F7] hover:bg-[#E5E5EA] border border-[#E5E5EA] text-[#48484A] hover:text-[#1D1D1F] flex items-center justify-center cursor-pointer shrink-0"
                               title="Upload photo from device"
                             >
                               {variantUploadingIdx === idx ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FF5500]" />
+                                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#007AFF]" />
                               ) : (
                                 <Upload className="w-3.5 h-3.5" />
                               )}
@@ -1162,10 +1183,10 @@ export const ProductFormScreen: React.FC<ProductFormScreenProps> = memo(({
                                   setLinkInputValue('');
                                 }
                               }}
-                              className={`w-7 h-7 rounded-sm border flex items-center justify-center cursor-pointer shrink-0 ${
+                              className={`w-7 h-7 rounded-[6px] border flex items-center justify-center cursor-pointer shrink-0 ${
                                 linkInputVariantIdx === idx
-                                  ? 'bg-[#FFFFFF] text-[#0A0A0A] border-[#FFFFFF]'
-                                  : 'bg-[#18181B] hover:border-[#FFFFFF] border-[#27272A] text-[#A1A1AA] hover:text-[#FFFFFF]'
+                                  ? 'bg-[#007AFF] text-white border-[#007AFF]'
+                                  : 'bg-[#F2F2F7] hover:bg-[#E5E5EA] border-[#E5E5EA] text-[#48484A] hover:text-[#1D1D1F]'
                               }`}
                               title="Enter photo web link"
                             >
@@ -1181,12 +1202,12 @@ export const ProductFormScreen: React.FC<ProductFormScreenProps> = memo(({
                           placeholder={`Option ${idx + 1} (e.g. Small)`}
                           value={variant.name}
                           onChange={(e) => handleUpdateVariant(idx, 'name', e.target.value)}
-                          className="w-full px-2.5 py-1.5 rounded-sm bg-[#18181B] border border-[#27272A] text-xs font-bold text-[#FFFFFF] placeholder:text-[#71717A] focus:outline-none focus:border-[#FFFFFF]"
+                          className="w-full px-2.5 py-1.5 rounded-[8px] bg-[#FFFFFF] border border-[#D1D1D6] text-[13px] font-medium text-[#1D1D1F] placeholder:text-[#8E8E93] focus:outline-none focus:border-[#007AFF]"
                         />
                       </div>
 
                       <div className="w-24 relative shrink-0">
-                        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#A1A1AA] font-mono font-bold text-xs select-none">
+                        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#48484A] font-semibold text-[12px] select-none">
                           ₹
                         </span>
                         <input
@@ -1201,7 +1222,7 @@ export const ProductFormScreen: React.FC<ProductFormScreenProps> = memo(({
                               e.target.value === '' ? '' : Number(e.target.value)
                             )
                           }
-                          className="w-full pl-6 pr-2 py-1.5 rounded-sm bg-[#18181B] border border-[#27272A] text-xs font-mono font-bold text-[#FFFFFF] focus:outline-none focus:border-[#FFFFFF]"
+                          className="w-full pl-6 pr-2 py-1.5 rounded-[8px] bg-[#FFFFFF] border border-[#D1D1D6] text-[13px] font-medium text-[#1D1D1F] focus:outline-none focus:border-[#007AFF]"
                         />
                       </div>
 
@@ -1214,24 +1235,24 @@ export const ProductFormScreen: React.FC<ProductFormScreenProps> = memo(({
                             variant.available === false ? true : false
                           )
                         }
-                        className={`px-2.5 py-1.5 rounded-sm text-[10px] font-bold uppercase tracking-[0.06em] flex items-center gap-1.5 shrink-0 border cursor-pointer select-none ${
+                        className={`px-2.5 py-1 rounded-[6px] text-[13px] font-semibold tracking-[-0.01em] flex items-center gap-1.5 shrink-0 border cursor-pointer select-none ${
                           variant.available !== false
-                            ? 'bg-[#10B981]/10 text-[#10B981] border-[#10B981]/50'
-                            : 'bg-[#EF4444]/10 text-[#EF4444] border-[#EF4444]/50'
+                            ? 'bg-[#34C759]/10 text-[#248A3D] border-[#34C759]/25'
+                            : 'bg-[#FF3B30]/10 text-[#D70015] border-[#FF3B30]/25'
                         }`}
                       >
                         <span
                           className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                            variant.available !== false ? 'bg-[#10B981]' : 'bg-[#EF4444]'
+                            variant.available !== false ? 'bg-[#34C759]' : 'bg-[#FF3B30]'
                           }`}
                         />
-                        <span>{variant.available !== false ? 'IN STOCK' : 'OUT'}</span>
+                        <span>{variant.available !== false ? 'In Stock' : 'Sold Out'}</span>
                       </button>
 
                       <button
                         type="button"
                         onClick={() => handleRemoveVariant(idx)}
-                        className="w-7 h-7 rounded-sm border border-[#27272A] bg-[#18181B] hover:border-[#EF4444] text-[#71717A] hover:text-[#EF4444] flex items-center justify-center cursor-pointer shrink-0"
+                        className="text-[#48484A] hover:text-[#FF3B30] hover:bg-[#FF3B30]/10 font-semibold text-[13px] tracking-[-0.01em] rounded-[6px] p-1.5 transition-colors flex items-center justify-center cursor-pointer shrink-0"
                         title="Remove Option"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -1239,8 +1260,8 @@ export const ProductFormScreen: React.FC<ProductFormScreenProps> = memo(({
                     </div>
 
                     {linkInputVariantIdx === idx && (
-                      <div className="flex items-center gap-2 p-2 rounded-sm bg-[#18181B] border border-[#3F3F46] font-mono">
-                        <Link2 className="w-3.5 h-3.5 text-[#FF5500] shrink-0" />
+                      <div className="flex items-center gap-2 p-2 rounded-[8px] bg-[#F2F2F7] border border-[#E5E5EA]">
+                        <Link2 className="w-3.5 h-3.5 text-[#007AFF] shrink-0" />
                         <input
                           type="url"
                           placeholder="Paste image URL (https://...)"
@@ -1257,7 +1278,7 @@ export const ProductFormScreen: React.FC<ProductFormScreenProps> = memo(({
                               }
                             }
                           }}
-                          className="flex-1 px-2.5 py-1 rounded-sm text-xs bg-[#0A0A0A] border border-[#27272A] text-[#FFFFFF] focus:outline-none focus:border-[#FFFFFF]"
+                          className="flex-1 px-2.5 py-1 rounded-[8px] text-[13px] font-medium bg-[#FFFFFF] border border-[#D1D1D6] text-[#1D1D1F] focus:outline-none focus:border-[#007AFF]"
                           autoFocus
                         />
                         <button
@@ -1270,9 +1291,9 @@ export const ProductFormScreen: React.FC<ProductFormScreenProps> = memo(({
                               setLinkInputValue('');
                             }
                           }}
-                          className="px-2.5 py-1 rounded-sm bg-[#FF5500] text-[#FFFFFF] text-[10px] font-bold uppercase tracking-[0.06em] cursor-pointer"
+                          className="px-3 py-1 rounded-[8px] bg-[#007AFF] text-white text-[13px] font-semibold tracking-[-0.01em] cursor-pointer"
                         >
-                          SET
+                          Set
                         </button>
                         <button
                           type="button"
@@ -1280,7 +1301,7 @@ export const ProductFormScreen: React.FC<ProductFormScreenProps> = memo(({
                             setLinkInputVariantIdx(null);
                             setLinkInputValue('');
                           }}
-                          className="p-1 text-[#71717A] hover:text-[#FFFFFF] cursor-pointer"
+                          className="p-1 text-[#48484A] hover:text-[#1D1D1F] font-semibold text-[13px] tracking-[-0.01em] cursor-pointer"
                         >
                           <X className="w-3.5 h-3.5" />
                         </button>
@@ -1293,53 +1314,53 @@ export const ProductFormScreen: React.FC<ProductFormScreenProps> = memo(({
               <button
                 type="button"
                 onClick={handleAddVariant}
-                className="w-full py-2.5 rounded-sm bg-[#0A0A0A] hover:bg-[#242427] border border-[#27272A] hover:border-[#3F3F46] text-[#FFFFFF] font-mono text-[11px] font-bold uppercase tracking-[0.06em] flex items-center justify-center gap-1.5 cursor-pointer"
+                className="w-full py-2 rounded-[8px] bg-[#F2F2F7] hover:bg-[#E5E5EA] border border-[#E5E5EA] text-[#1D1D1F] font-semibold text-[13px] tracking-[-0.01em] flex items-center justify-center gap-1.5 cursor-pointer"
               >
-                <Plus className="w-3.5 h-3.5 text-[#FF5500]" />
-                <span>ADD OPTION</span>
+                <Plus className="w-3.5 h-3.5 text-[#007AFF]" />
+                <span>Add Option</span>
               </button>
             </div>
           )}
         </div>
 
         {/* SECTION 03: ADD-ONS & EXTRAS */}
-        <div className="bg-[#18181B] rounded-md p-4 sm:p-5 border border-[#27272A] space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#27272A]">
+        <div className="bg-[#FFFFFF] backdrop-blur-none rounded-[16px] p-4 sm:p-5 border border-[#E5E5EA] shadow-[0_1px_2px_rgba(0,0,0,0.04)] space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#E5E5EA]">
             <div className="flex items-center gap-2.5">
-              <span className="text-xs font-bold uppercase tracking-[-0.02em] text-[#FFFFFF] flex items-center gap-2">
-                <span className="w-2 h-2 rounded-xs bg-[#FF5500]" />
-                03. ADD-ONS &amp; EXTRAS
+              <span className="text-[16px] font-bold text-[#1D1D1F] tracking-[-0.015em] flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-[#007AFF]" />
+                03. Add-Ons &amp; Extras
               </span>
-              <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-sm bg-[#0A0A0A] border border-[#27272A] text-[#A1A1AA]">
-                {selectedExtras.length} SELECTED
+              <span className="text-[12px] font-semibold px-2 py-0.5 rounded-[6px] bg-[#F2F2F7] border border-[#E5E5EA] text-[#1D1D1F]">
+                {selectedExtras.length} Selected
               </span>
             </div>
 
-            <div className="flex items-center gap-2 font-mono">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={handleSelectAllExtras}
-                className="px-2.5 py-1 rounded-sm bg-[#0A0A0A] hover:bg-[#242427] border border-[#27272A] text-[#FFFFFF] text-[10px] font-bold uppercase tracking-[0.06em] cursor-pointer"
+                className="bg-[#F2F2F7] hover:bg-[#E5E5EA] text-[#1D1D1F] font-semibold text-[13px] tracking-[-0.01em] px-3 py-1 rounded-[8px] border border-[#E5E5EA] active:scale-[0.98] transition-all cursor-pointer"
               >
-                SELECT ALL
+                Select All
               </button>
               <button
                 type="button"
                 onClick={handleClearAllExtras}
-                className="px-2.5 py-1 rounded-sm bg-[#0A0A0A] hover:bg-[#242427] border border-[#27272A] text-[#A1A1AA] hover:text-[#FFFFFF] text-[10px] font-bold uppercase tracking-[0.06em] cursor-pointer"
+                className="bg-[#F2F2F7] hover:bg-[#E5E5EA] text-[#1D1D1F] font-semibold text-[13px] tracking-[-0.01em] px-3 py-1 rounded-[8px] border border-[#E5E5EA] active:scale-[0.98] transition-all cursor-pointer"
               >
-                CLEAR
+                Clear
               </button>
             </div>
           </div>
 
           <div className="space-y-2.5">
             {globalExtras.length === 0 ? (
-              <div className="text-xs text-[#71717A] font-mono">
-                NO EXTRAS IN LIBRARY
+              <div className="text-[12px] font-semibold text-[#48484A]">
+                No extras in library
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
                 {globalExtras.map((extra) => {
                   const isSelected = selectedExtras.some((e) => e.id === extra.id);
                   return (
@@ -1347,33 +1368,37 @@ export const ProductFormScreen: React.FC<ProductFormScreenProps> = memo(({
                       key={extra.id}
                       type="button"
                       onClick={() => handleToggleExtra(extra)}
-                      className={`p-2.5 rounded-sm border text-left flex items-center justify-between gap-2.5 cursor-pointer ${
+                      className={`apple-addon-card text-left flex items-center justify-between gap-2.5 cursor-pointer transition-all ${
                         isSelected
-                          ? 'border-[#FFFFFF] bg-[#242427]'
-                          : 'border-[#27272A] bg-[#0A0A0A] hover:border-[#3F3F46]'
+                          ? 'bg-[#F2F7FF] border-2 border-[#007AFF] rounded-[10px] p-3 text-[#007AFF] font-semibold'
+                          : 'bg-[#FFFFFF] border border-[#E5E5EA] hover:border-[#D1D1D6] rounded-[10px] p-3 text-[#1D1D1F] font-semibold'
                       }`}
                     >
-                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
                         <div
-                          className={`w-4 h-4 rounded-xs border flex items-center justify-center shrink-0 ${
+                          className={`w-4 h-4 rounded-[5px] border flex items-center justify-center shrink-0 transition-all ${
                             isSelected
-                              ? 'bg-[#FFFFFF] border-[#FFFFFF] text-[#0A0A0A]'
-                              : 'border-[#3F3F46] bg-[#18181B]'
+                              ? 'bg-[#007AFF] border-[#007AFF] text-white'
+                              : 'border-[#D1D1D6] bg-[#FFFFFF]'
                           }`}
                         >
-                          {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                          {isSelected && <Check className="w-3 h-3 stroke-[3] text-white" />}
                         </div>
                         <div className="min-w-0 flex-1">
-                          <span className="font-bold text-xs text-[#FFFFFF] block truncate">
+                          <span className={`text-[13px] block truncate font-semibold ${isSelected ? 'text-[#007AFF]' : 'text-[#1D1D1F]'}`}>
                             {extra.name}
                           </span>
-                          <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-[#71717A] block truncate">
+                          <span className={`text-[12px] block truncate font-semibold ${isSelected ? 'text-[#007AFF]/80' : 'text-[#48484A]'}`}>
                             {extra.category || 'Topping'}
                           </span>
                         </div>
                       </div>
 
-                      <span className="shrink-0 font-mono font-bold text-xs text-[#FFFFFF] bg-[#18181B] px-2 py-0.5 rounded-sm border border-[#27272A]">
+                      <span className={`shrink-0 font-bold text-[14px] px-2 py-0.5 rounded-[6px] border ${
+                        isSelected
+                          ? 'bg-[#007AFF]/10 text-[#007AFF] border-[#007AFF]/20'
+                          : 'bg-[#F2F2F7] text-[#1D1D1F] border-[#E5E5EA]'
+                      }`}>
                         +₹{extra.price}
                       </span>
                     </button>
@@ -1384,9 +1409,9 @@ export const ProductFormScreen: React.FC<ProductFormScreenProps> = memo(({
           </div>
 
           {/* Quick Inline Add Custom Extra */}
-          <div className="pt-3 bg-[#0A0A0A] p-3 rounded-sm border border-[#27272A] space-y-2 font-mono">
-            <span className="text-[11px] font-bold uppercase tracking-[0.06em] text-[#A1A1AA] block">
-              ADD CUSTOM EXTRA FOR THIS ITEM:
+          <div className="pt-3 bg-[#F2F2F7] p-3.5 rounded-[12px] border border-[#E5E5EA] space-y-2">
+            <span className="text-[12px] font-semibold text-[#1D1D1F] block">
+              Add Custom Extra for This Item
             </span>
             <div className="flex flex-col sm:flex-row items-center gap-2">
               <input
@@ -1394,10 +1419,10 @@ export const ProductFormScreen: React.FC<ProductFormScreenProps> = memo(({
                 placeholder="e.g. Extra Peri Peri Fries, Choco Dip"
                 value={customExtraName}
                 onChange={(e) => setCustomExtraName(e.target.value)}
-                className="w-full sm:flex-1 px-3 py-2 rounded-sm bg-[#18181B] border border-[#27272A] text-xs font-semibold text-[#FFFFFF] placeholder:text-[#71717A] focus:outline-none focus:border-[#FFFFFF]"
+                className="w-full sm:flex-1 px-3 py-1.5 rounded-[8px] bg-[#FFFFFF] border border-[#D1D1D6] focus:border-[#007AFF] focus:ring-2 focus:ring-[#007AFF]/20 text-[13px] font-medium text-[#1D1D1F] placeholder-[#8E8E93] focus:outline-none transition-all"
               />
               <div className="flex items-center gap-1 w-full sm:w-32">
-                <span className="text-xs font-mono font-bold text-[#A1A1AA] pl-1">₹</span>
+                <span className="text-[12px] font-semibold text-[#48484A] pl-1">₹</span>
                 <input
                   type="number"
                   min="0"
@@ -1405,68 +1430,68 @@ export const ProductFormScreen: React.FC<ProductFormScreenProps> = memo(({
                   placeholder="Price"
                   value={customExtraPrice}
                   onChange={(e) => setCustomExtraPrice(e.target.value ? Number(e.target.value) : '')}
-                  className="w-full px-2.5 py-2 rounded-sm bg-[#18181B] border border-[#27272A] text-xs font-mono font-semibold text-[#FFFFFF] focus:outline-none focus:border-[#FFFFFF]"
+                  className="w-full px-2.5 py-1.5 rounded-[8px] bg-[#FFFFFF] border border-[#D1D1D6] focus:border-[#007AFF] focus:ring-2 focus:ring-[#007AFF]/20 text-[13px] font-medium text-[#1D1D1F] focus:outline-none transition-all"
                 />
               </div>
               <button
                 type="button"
                 onClick={handleAddCustomProductExtra}
                 disabled={!customExtraName.trim()}
-                className="w-full sm:w-auto px-4 py-2 rounded-sm bg-[#FF5500] hover:bg-[#e04b00] disabled:opacity-40 text-[#FFFFFF] text-[11px] font-bold uppercase tracking-[0.06em] shrink-0 cursor-pointer"
+                className="w-full sm:w-auto bg-[#007AFF] hover:bg-[#0066D6] disabled:opacity-40 text-white font-semibold text-[13px] tracking-[-0.01em] px-4 py-1.5 rounded-[8px] shadow-[0_1px_2px_rgba(0,122,255,0.2)] active:scale-[0.98] transition-all shrink-0 cursor-pointer"
               >
-                + ADD
+                + Add
               </button>
             </div>
           </div>
         </div>
 
         {/* SECTION 04: PHOTOS & GALLERY */}
-        <div className="bg-[#18181B] rounded-md p-4 sm:p-5 border border-[#27272A] space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#27272A]">
-            <span className="text-xs font-bold uppercase tracking-[-0.02em] text-[#FFFFFF] flex items-center gap-2">
-              <span className="w-2 h-2 rounded-xs bg-[#FF5500]" />
-              04. PHOTOS &amp; GALLERY
+        <div className="bg-[#FFFFFF] backdrop-blur-none rounded-[16px] p-4 sm:p-5 border border-[#E5E5EA] shadow-[0_1px_2px_rgba(0,0,0,0.04)] space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#E5E5EA]">
+            <span className="text-[16px] font-bold text-[#1D1D1F] tracking-[-0.015em] flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-[#007AFF]" />
+              04. Photos &amp; Gallery
             </span>
 
             <button
               type="button"
               onClick={() => handleAutoFindImages()}
               disabled={isSearchingImages}
-              className="px-3.5 py-1.5 rounded-sm bg-[#0A0A0A] hover:bg-[#242427] border border-[#27272A] hover:border-[#FFFFFF] text-[#FFFFFF] font-mono text-[11px] font-bold uppercase tracking-[0.06em] flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+              className="px-3.5 py-1.5 rounded-[8px] bg-[#F2F2F7] hover:bg-[#E5E5EA] border border-[#E5E5EA] text-[#1D1D1F] font-semibold text-[13px] tracking-[-0.01em] flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
             >
               {isSearchingImages ? (
                 <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FF5500]" />
-                  <span>SEARCHING...</span>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#007AFF]" />
+                  <span>Searching...</span>
                 </>
               ) : (
                 <>
-                  <Search className="w-3.5 h-3.5 text-[#FF5500]" />
-                  <span>FIND PHOTOS ONLINE</span>
+                  <Search className="w-3.5 h-3.5 text-[#007AFF]" />
+                  <span>Find Photos Online</span>
                 </>
               )}
             </button>
           </div>
 
           {searchSuccessFeedback && (
-            <div className="p-3 rounded-sm bg-[#0A0A0A] border border-[#10B981]/50 text-[#10B981] font-mono text-xs flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
+            <div className="p-3 rounded-[12px] bg-[#34C759]/10 border border-[#34C759]/25 text-[#248A3D] font-semibold text-[12px] flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-[#248A3D] shrink-0" />
               <span>{searchSuccessFeedback}</span>
             </div>
           )}
 
           {isDetectPanelOpen && detectedImages.length > 0 && (
-            <div className="p-4 rounded-sm bg-[#0A0A0A] border border-[#27272A] space-y-3 font-mono">
+            <div className="p-4 rounded-[12px] bg-[#F2F2F7] border border-[#E5E5EA] space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-[0.06em] text-[#FFFFFF]">
-                  FOUND {detectedImages.length} PHOTOS:
+                <span className="text-[12px] font-semibold text-[#1D1D1F]">
+                  Found {detectedImages.length} Photos
                 </span>
                 <button
                   type="button"
                   onClick={() => setIsDetectPanelOpen(false)}
-                  className="text-[11px] font-bold uppercase tracking-[0.06em] text-[#A1A1AA] hover:text-[#FFFFFF]"
+                  className="text-[13px] font-semibold tracking-[-0.01em] text-[#48484A] hover:text-[#1D1D1F]"
                 >
-                  CLOSE
+                  Close
                 </button>
               </div>
 
@@ -1477,10 +1502,10 @@ export const ProductFormScreen: React.FC<ProductFormScreenProps> = memo(({
                     <div
                       key={idx}
                       onClick={() => handleToggleSelectDetectedImage(item.url)}
-                      className={`relative aspect-square rounded-sm overflow-hidden border cursor-pointer ${
+                      className={`relative aspect-square rounded-[8px] overflow-hidden border cursor-pointer ${
                         isSelected
-                          ? 'border-[#FF5500] opacity-100'
-                          : 'border-[#27272A] opacity-60 hover:opacity-100'
+                          ? 'border-2 border-[#007AFF] opacity-100'
+                          : 'border-[#E5E5EA] opacity-60 hover:opacity-100'
                       }`}
                     >
                       <img
@@ -1491,7 +1516,7 @@ export const ProductFormScreen: React.FC<ProductFormScreenProps> = memo(({
                         className="w-full h-full object-cover"
                       />
                       {isSelected && (
-                        <div className="absolute top-1 right-1 w-5 h-5 rounded-xs bg-[#FF5500] text-[#FFFFFF] flex items-center justify-center">
+                        <div className="absolute top-1 right-1 w-5 h-5 rounded-full bg-[#007AFF] text-white flex items-center justify-center">
                           <Check className="w-3 h-3 stroke-[3]" />
                         </div>
                       )}
@@ -1501,12 +1526,12 @@ export const ProductFormScreen: React.FC<ProductFormScreenProps> = memo(({
               </div>
 
               <div className="flex items-center justify-between pt-2">
-                <label className="flex items-center gap-2 text-xs font-semibold text-[#A1A1AA] cursor-pointer">
+                <label className="flex items-center gap-2 text-[12px] font-semibold text-[#1D1D1F] cursor-pointer">
                   <input
                     type="checkbox"
                     checked={replaceExistingOnSave}
                     onChange={(e) => setReplaceExistingOnSave(e.target.checked)}
-                    className="accent-[#FF5500]"
+                    className="accent-[#007AFF]"
                   />
                   <span>Replace current photos</span>
                 </label>
@@ -1514,20 +1539,20 @@ export const ProductFormScreen: React.FC<ProductFormScreenProps> = memo(({
                 <button
                   type="button"
                   onClick={handleApplyDetectedImages}
-                  className="px-4 py-1.5 rounded-sm bg-[#FF5500] text-[#FFFFFF] text-[11px] font-bold uppercase tracking-[0.06em] hover:bg-[#e04b00] cursor-pointer"
+                  className="px-4 py-1.5 rounded-[8px] bg-[#007AFF] text-white text-[13px] font-semibold tracking-[-0.01em] hover:bg-[#0066D6] cursor-pointer"
                 >
-                  APPLY ({selectedDetectedUrls.length})
+                  Apply ({selectedDetectedUrls.length})
                 </button>
               </div>
             </div>
           )}
 
           {/* Upload or paste URL */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 font-mono">
-            <label className="p-4 rounded-sm bg-[#0A0A0A] hover:bg-[#242427] hover:border-[#FFFFFF] border border-dashed border-[#3F3F46] flex flex-col items-center justify-center cursor-pointer text-center">
-              <Upload className="w-5 h-5 text-[#FF5500] mb-1.5" />
-              <span className="text-[11px] font-bold uppercase tracking-[0.06em] text-[#FFFFFF]">
-                UPLOAD FROM DEVICE
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <label className="p-4 rounded-[12px] bg-[#F2F2F7] hover:bg-[#E5E5EA] border border-dashed border-[#D1D1D6] flex flex-col items-center justify-center cursor-pointer text-center">
+              <Upload className="w-5 h-5 text-[#007AFF] mb-1.5" />
+              <span className="text-[12px] font-semibold text-[#1D1D1F]">
+                Upload From Device
               </span>
               <input
                 type="file"
@@ -1538,9 +1563,9 @@ export const ProductFormScreen: React.FC<ProductFormScreenProps> = memo(({
               />
             </label>
 
-            <div className="p-4 rounded-sm bg-[#0A0A0A] border border-[#27272A] flex flex-col justify-between gap-2">
-              <span className="text-[11px] font-bold uppercase tracking-[0.06em] text-[#A1A1AA] block">
-                PASTE IMAGE URL
+            <div className="p-4 rounded-[12px] bg-[#F2F2F7] border border-[#E5E5EA] flex flex-col justify-between gap-2">
+              <span className="text-[12px] font-semibold text-[#1D1D1F] block">
+                Paste Image URL
               </span>
               <div className="flex gap-2">
                 <input
@@ -1548,30 +1573,30 @@ export const ProductFormScreen: React.FC<ProductFormScreenProps> = memo(({
                   placeholder="https://example.com/photo.jpg"
                   value={imageUrlInput}
                   onChange={(e) => setImageUrlInput(e.target.value)}
-                  className="flex-1 px-3 py-2 rounded-sm bg-[#18181B] border border-[#27272A] text-xs font-medium text-[#FFFFFF] placeholder:text-[#71717A] focus:outline-none focus:border-[#FFFFFF]"
+                  className="flex-1 px-3 py-2 rounded-[8px] bg-[#FFFFFF] border border-[#D1D1D6] text-[13px] font-medium text-[#1D1D1F] placeholder:text-[#8E8E93] focus:outline-none focus:border-[#007AFF]"
                 />
                 <button
                   type="button"
                   onClick={handleAddImageUrl}
-                  className="px-4 py-2 rounded-sm bg-[#FFFFFF] text-[#0A0A0A] text-[11px] font-bold uppercase tracking-[0.06em] hover:bg-[#A1A1AA] cursor-pointer"
+                  className="px-4 py-2 rounded-[8px] bg-[#007AFF] text-white text-[13px] font-semibold tracking-[-0.01em] hover:bg-[#0066D6] cursor-pointer"
                 >
-                  ADD
+                  Add
                 </button>
               </div>
             </div>
           </div>
 
           {isCompressing && uploadProgress && (
-            <div className="p-3 rounded-sm bg-[#0A0A0A] border border-[#27272A] flex items-center gap-3">
-              <Loader2 className="w-4 h-4 text-[#FF5500] animate-spin shrink-0" />
-              <span className="text-xs font-mono font-bold text-[#FFFFFF]">{uploadProgress.stage}</span>
+            <div className="p-3 rounded-[12px] bg-[#F2F2F7] border border-[#E5E5EA] flex items-center gap-3">
+              <Loader2 className="w-4 h-4 text-[#007AFF] animate-spin shrink-0" />
+              <span className="text-[12px] font-semibold text-[#1D1D1F]">{uploadProgress.stage}</span>
             </div>
           )}
 
           {images.length > 0 && (
-            <div className="space-y-2 pt-2 font-mono">
-              <span className="text-[11px] font-bold uppercase tracking-[0.06em] text-[#A1A1AA] block">
-                GALLERY ({images.length})
+            <div className="space-y-2 pt-2">
+              <span className="text-[12px] font-semibold text-[#1D1D1F] block">
+                Gallery ({images.length})
               </span>
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 max-w-3xl">
                 {images.map((img, idx) => {
@@ -1580,35 +1605,35 @@ export const ProductFormScreen: React.FC<ProductFormScreenProps> = memo(({
                   return (
                     <div
                       key={idx}
-                      className="flex flex-col rounded-sm bg-[#0A0A0A] border border-[#27272A] p-1.5 space-y-1.5"
+                      className="flex flex-col rounded-[12px] bg-[#FFFFFF] border border-[#E5E5EA] p-1.5 space-y-1.5"
                     >
-                      <div className="group relative aspect-[4/3] rounded-xs overflow-hidden bg-[#121212] flex items-center justify-center border border-[#27272A]">
+                      <div className="group relative aspect-[4/3] rounded-[8px] overflow-hidden bg-[#F2F2F7] flex items-center justify-center border border-[#E5E5EA]">
                         <img
                           src={img}
                           alt={`Photo ${idx + 1}`}
                           loading="lazy"
                           decoding="async"
-                          className={`w-full h-full ${currentFit === 'contain' ? 'object-contain p-1.5 bg-[#121212]' : 'object-cover'}`}
+                          className={`w-full h-full ${currentFit === 'contain' ? 'object-contain p-1.5 bg-[#FFFFFF]' : 'object-cover'}`}
                         />
                         {idx === 0 && (
-                          <span className="absolute top-1.5 left-1.5 rounded-xs bg-[#FF5500] text-[#FFFFFF] font-mono font-bold text-[9px] tracking-[0.06em] px-1.5 py-0.5 select-none uppercase">
-                            COVER
+                          <span className="absolute top-1.5 left-1.5 rounded-[6px] bg-[#007AFF] text-white font-semibold text-[11px] px-2 py-0.5 select-none">
+                            Cover
                           </span>
                         )}
-                        <div className="absolute inset-0 bg-black/75 opacity-0 group-hover:opacity-100 flex items-center justify-center gap-1.5">
+                        <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 flex items-center justify-center gap-1.5">
                           {idx !== 0 && (
                             <button
                               type="button"
                               onClick={() => handleSetPrimaryImage(idx)}
-                              className="px-2 py-1 rounded-xs bg-[#FFFFFF] text-[#0A0A0A] text-[10px] font-bold uppercase tracking-[0.06em] cursor-pointer"
+                              className="px-2.5 py-1 rounded-[6px] bg-[#FFFFFF] text-[#1D1D1F] text-[13px] font-semibold tracking-[-0.01em] cursor-pointer"
                             >
-                              COVER
+                              Cover
                             </button>
                           )}
                           <button
                             type="button"
                             onClick={() => handleRemoveImage(idx)}
-                            className="p-1.5 rounded-xs bg-[#EF4444] text-[#FFFFFF] cursor-pointer hover:bg-[#dc2626]"
+                            className="p-1.5 rounded-[6px] bg-[#FF3B30] text-white font-semibold text-[13px] tracking-[-0.01em] cursor-pointer hover:bg-[#D70015]"
                             title="Delete photo"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -1616,28 +1641,28 @@ export const ProductFormScreen: React.FC<ProductFormScreenProps> = memo(({
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-1 rounded-xs bg-[#18181B] p-0.5 text-[10px] font-bold uppercase tracking-[0.06em]">
+                      <div className="grid grid-cols-2 gap-1 rounded-[8px] bg-[#E5E5EA]/70 p-0.5 text-[13px] font-semibold tracking-[-0.01em]">
                         <button
                           type="button"
                           onClick={() => handleUpdateImageFit(idx, 'cover')}
-                          className={`py-1 rounded-xs text-center cursor-pointer select-none ${
+                          className={`py-1 rounded-[6px] text-center cursor-pointer select-none ${
                             currentFit === 'cover'
-                              ? 'bg-[#FFFFFF] text-[#0A0A0A]'
-                              : 'text-[#A1A1AA] hover:text-[#FFFFFF]'
+                              ? 'apple-seg-pill bg-[#FFFFFF] text-[#1D1D1F] font-bold shadow-[0_1px_1px_rgba(0,0,0,0.06)]'
+                              : 'text-[#48484A] font-semibold hover:text-[#1D1D1F]'
                           }`}
                         >
-                          FILL
+                          Fill
                         </button>
                         <button
                           type="button"
                           onClick={() => handleUpdateImageFit(idx, 'contain')}
-                          className={`py-1 rounded-xs text-center cursor-pointer select-none ${
+                          className={`py-1 rounded-[6px] text-center cursor-pointer select-none ${
                             currentFit === 'contain'
-                              ? 'bg-[#FFFFFF] text-[#0A0A0A]'
-                              : 'text-[#A1A1AA] hover:text-[#FFFFFF]'
+                              ? 'apple-seg-pill bg-[#FFFFFF] text-[#1D1D1F] font-bold shadow-[0_1px_1px_rgba(0,0,0,0.06)]'
+                              : 'text-[#48484A] font-semibold hover:text-[#1D1D1F]'
                           }`}
                         >
-                          FIT
+                          Fit
                         </button>
                       </div>
                     </div>
@@ -1649,29 +1674,29 @@ export const ProductFormScreen: React.FC<ProductFormScreenProps> = memo(({
         </div>
 
         {/* Bottom Actions Bar */}
-        <div className="flex items-center justify-between p-4 rounded-md bg-[#18181B] border border-[#27272A] font-mono">
+        <div className="flex items-center justify-between p-4 rounded-[16px] bg-[#FFFFFF] backdrop-blur-none border border-[#E5E5EA] shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
           <button
             type="button"
             onClick={onBack}
-            className="px-5 py-2.5 rounded-sm border border-[#27272A] bg-[#121212] text-[#A1A1AA] hover:text-[#FFFFFF] font-bold text-[11px] uppercase tracking-[0.06em] hover:bg-[#242427] cursor-pointer"
+            className="bg-[#F2F2F7] hover:bg-[#E5E5EA] text-[#1D1D1F] font-semibold text-[13px] tracking-[-0.01em] px-4 py-2 rounded-[8px] border border-[#E5E5EA] active:scale-[0.98] transition-all cursor-pointer"
           >
-            CANCEL
+            Cancel
           </button>
           <button
             type="submit"
             disabled={isSubmitting || isCompressing}
-            className="px-6 py-2.5 rounded-sm bg-[#FF5500] hover:bg-[#e04b00] disabled:bg-[#27272A] disabled:text-[#71717A] text-[#FFFFFF] font-bold text-[11px] uppercase tracking-[0.06em] flex items-center gap-2 cursor-pointer"
+            className="bg-[#007AFF] hover:bg-[#0066D6] disabled:opacity-50 text-white font-semibold text-[13px] tracking-[-0.01em] px-5 py-2 rounded-[8px] shadow-[0_1px_2px_rgba(0,122,255,0.2)] active:scale-[0.98] transition-all flex items-center gap-2 cursor-pointer"
             id="save-product-bottom-btn"
           >
             {isSubmitting ? (
               <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>SAVING...</span>
+                <Loader2 className="w-4 h-4 animate-spin text-white" />
+                <span>Saving...</span>
               </>
             ) : (
               <>
-                <Check className="w-4 h-4 stroke-[3]" />
-                <span>{product ? 'UPDATE PRODUCT' : 'SAVE & PUBLISH'}</span>
+                <Check className="w-4 h-4 stroke-[2.5] text-white" />
+                <span>{product ? 'Update Item' : 'Save Item'}</span>
               </>
             )}
           </button>

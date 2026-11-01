@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
   ArrowLeft,
   X,
@@ -8,14 +8,25 @@ import {
   Trash2,
   CheckCircle2,
   ArrowRight,
-  Receipt,
   UtensilsCrossed,
-  ShieldCheck
+  ShieldCheck,
+  Clock
 } from 'lucide-react';
-import { useCart } from '../context/CartContext';
+import { useCart, useCartOpen } from '../context/CartContext';
+import { useLocation } from '../context/LocationContext';
+import { auth } from '../firebase/config';
 import { CartItem } from '../types';
 import { triggerHaptic } from '../utils/haptics';
 import { lockBodyScroll, unlockBodyScroll } from '../utils/scrollLock';
+import {
+  getRewardRules,
+  calculateProductCoins,
+  calculateUsableCoinsForCart,
+  CustomerProfileData,
+  getCachedCustomerProfile,
+  fetchCustomerProfile
+} from './customerUserHelper';
+import { GBCoin } from './GBCoin';
 
 interface CartDrawerProps {
   onProceedToCheckout?: () => void;
@@ -276,18 +287,58 @@ const CartItemRow: React.FC<CartItemRowProps> = React.memo(({
 });
 
 export const CartDrawer: React.FC<CartDrawerProps> = ({ onProceedToCheckout, onCheckout }) => {
+  const { isCartOpen, setIsCartOpen } = useCartOpen();
   const {
     items,
-    isCartOpen,
-    setIsCartOpen,
     removeFromCart,
     updateQuantity,
     totalAmount,
     totalItems,
     clearCart,
   } = useCart();
+  const { settings } = useLocation();
+  const freeDeliveryKm = settings?.freeDeliveryRadiusKm ?? 5;
 
   const [itemPendingRemoval, setItemPendingRemoval] = useState<CartItem | null>(null);
+
+  // Loyalty & Reward Coins State (Apple Wallet Experience matching Order Confirmation)
+  const [loggedInProfile, setLoggedInProfile] = useState<CustomerProfileData | null>(() =>
+    auth.currentUser ? getCachedCustomerProfile() : null
+  );
+
+  useEffect(() => {
+    if (!isCartOpen) return;
+    const currentUser = auth.currentUser;
+    if (currentUser) {
+      const cachedProf = getCachedCustomerProfile();
+      if (cachedProf && cachedProf.uid === currentUser.uid) {
+        setLoggedInProfile((prev) =>
+          prev?.uid === cachedProf.uid && prev?.rewardPoints === cachedProf.rewardPoints ? prev : cachedProf
+        );
+      } else {
+        fetchCustomerProfile(currentUser.uid)
+          .then((prof) => {
+            if (prof) setLoggedInProfile(prof);
+          })
+          .catch(() => {});
+      }
+    } else {
+      setLoggedInProfile((prev) => (prev === null ? null : null));
+    }
+  }, [isCartOpen]);
+
+  const rewardRules = useMemo(
+    () => (settings?.rewardRules ? { ...getRewardRules(), ...settings.rewardRules } : getRewardRules()),
+    [settings?.rewardRules]
+  );
+  const earnedCoinsEstimate = useMemo(
+    () => (isCartOpen ? calculateProductCoins(totalAmount, rewardRules) : 0),
+    [isCartOpen, totalAmount, rewardRules]
+  );
+  const coinCalc = useMemo(
+    () => calculateUsableCoinsForCart(totalAmount, loggedInProfile, rewardRules),
+    [totalAmount, loggedInProfile, rewardRules]
+  );
 
   // Prevent background home screen from scrolling while cart is open
   useEffect(() => {
@@ -408,137 +459,130 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ onProceedToCheckout, onC
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#f8fafc] flex flex-col overflow-hidden select-none touch-manipulation"
+      className="fixed inset-0 z-50 bg-[#FFFFFF] flex flex-col overflow-hidden select-none touch-manipulation"
       id="cart-fullscreen-view"
       onTouchStart={handleViewTouchStart}
       onTouchEnd={handleViewTouchEnd}
     >
       {/* Full Screen Dedicated View on Mobile & Desktop - Zero popup lag, Zero backdrop stutter */}
       <div
-        className="relative bg-[#f8fafc] w-full h-full max-w-2xl mx-auto flex flex-col overflow-hidden sm:border-x sm:border-slate-200/80 sm:shadow-sm"
+        className="relative bg-[#FFFFFF] w-full h-full max-w-2xl mx-auto flex flex-col overflow-hidden sm:border-x sm:border-slate-200/80 sm:shadow-sm"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Top Header: Proper Back Button on Left, Title in Center, Trash on Right */}
-        <header
-          onTouchStart={handleHeaderTouchStart}
-          onTouchEnd={handleHeaderTouchEnd}
-          className="px-4 py-3 sm:px-6 sm:py-4 bg-white border-b border-slate-200/80 flex items-center justify-between shrink-0 z-20"
-        >
-          <div className="flex items-center gap-3">
-            {/* Top Left Proper Circular Back Button - Optimized 44px apple-touch target */}
-            <button
-              type="button"
-              onClick={handleClose}
-              className="w-11 h-11 rounded-full bg-slate-100 hover:bg-slate-200 active:bg-slate-200 text-slate-800 border border-slate-200/80 flex items-center justify-center transition-transform active:scale-90 cursor-pointer shadow-2xs touch-manipulation"
-              aria-label="Back to Menu"
-              id="cart-back-btn"
-            >
-              <ArrowLeft className="w-5 h-5 stroke-[2.5]" />
-            </button>
+        {/* Scrollable Content with Profile-Style Unified Top Card */}
+        <div className="modal-scroll-container flex-1 overflow-y-auto px-3.5 pt-[max(env(safe-area-inset-top,0.75rem),0.75rem)] sm:px-6 space-y-4 select-text pb-32 sm:pb-36">
+          {/* Unified Top Card (Matching Profile View Outer Card Design Language — No Banner, No Avatar) */}
+          <div
+            onTouchStart={handleHeaderTouchStart}
+            onTouchEnd={handleHeaderTouchEnd}
+            className="bg-[#FFFFFF] rounded-[28px] p-3.5 sm:p-4 shadow-[0_8px_30px_rgba(0,0,0,0.04)] border border-[#E5E7EB]/80 space-y-3"
+          >
+            {/* Top Bar Inside Card: Left = Back Button, Center = My Order, Right = Delete SVG Icon */}
+            <div className="grid grid-cols-3 items-center pt-0.5 pb-1">
+              <div className="flex items-center justify-start">
+                <button
+                  type="button"
+                  onClick={handleClose}
+                  className="bg-[#F2F2F7] hover:bg-[#E5E5EA] text-[#111827] font-bold text-[12px] px-3.5 py-1.5 rounded-full flex items-center gap-1 active:scale-95 transition-all cursor-pointer shrink-0"
+                  aria-label="Back to Menu"
+                  id="cart-back-btn"
+                >
+                  <span>← Back</span>
+                </button>
+              </div>
 
-            <div>
-              <h2 className="font-heading font-black text-lg sm:text-xl text-slate-950 tracking-tight leading-none flex items-center gap-2">
-                <span>My Order</span>
-                {totalItems > 0 && (
-                  <span className="text-[11px] font-extrabold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200/80">
-                    {totalItems} {totalItems === 1 ? 'item' : 'items'}
-                  </span>
+              <div className="flex items-center justify-center">
+                <h2 className="font-bold text-[17px] sm:text-[18px] text-[#111827] tracking-[-0.02em] truncate text-center">
+                  My Order
+                </h2>
+              </div>
+
+              <div className="flex items-center justify-end gap-1.5">
+                {items.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic('light');
+                      clearCart();
+                    }}
+                    className="w-8 h-8 rounded-full bg-[#F2F2F7] hover:bg-red-50 text-[#6B7280] hover:text-red-500 flex items-center justify-center transition-all cursor-pointer active:scale-90 shrink-0"
+                    title="Clear all items"
+                    aria-label="Clear cart"
+                    id="cart-clear-btn"
+                  >
+                    <Trash2 className="w-4 h-4 stroke-[1.9]" />
+                  </button>
                 )}
-              </h2>
-              <p className="text-[11px] text-slate-500 font-medium mt-0.5">
-                Review items & delivery details
-              </p>
+              </div>
             </div>
-          </div>
 
-          <div className="flex items-center gap-2">
-            {/* Clear Cart Button */}
-            {items.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  triggerHaptic('light');
-                  clearCart();
-                }}
-                className="w-10 h-10 rounded-full bg-slate-50 hover:bg-red-50 text-slate-400 hover:text-red-500 border border-slate-200/80 flex items-center justify-center transition-colors cursor-pointer shadow-2xs active:scale-90"
-                title="Clear all items"
-                aria-label="Clear cart"
-                id="cart-clear-btn"
-              >
-                <Trash2 className="w-4.5 h-4.5" />
-              </button>
+            {items.length === 0 ? (
+              /* Empty State Inside Unified Card */
+              <div className="py-14 flex flex-col items-center justify-center text-center space-y-4 text-slate-400">
+                <div className="w-20 h-20 rounded-3xl bg-[#F8F9FA] border border-slate-200/80 shadow-2xs flex items-center justify-center text-slate-400">
+                  <ShoppingBag className="w-10 h-10 stroke-[1.8]" />
+                </div>
+                <div>
+                  <h3 className="font-heading font-extrabold text-xl text-slate-900 tracking-tight">
+                    Your order is empty
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleClose}
+                  className="mt-1 px-6 py-3 bg-slate-950 hover:bg-slate-800 text-white text-xs font-heading font-extrabold rounded-full shadow-md transition-all active:scale-95 cursor-pointer flex items-center gap-2"
+                >
+                  <UtensilsCrossed className="w-4 h-4" />
+                  <span>Browse Menu</span>
+                </button>
+              </div>
+            ) : (
+              <>
+                {/* 0–10 km Free Delivery Unlocked Strip Inside Same Card */}
+                <div className="px-3.5 py-2.5 rounded-[16px] bg-gradient-to-r from-emerald-50/95 to-teal-50/70 border border-emerald-100/90 flex items-center justify-between text-xs">
+                  <span className="flex items-center gap-2 text-emerald-800 font-bold">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>0–{freeDeliveryKm} km Free Delivery Unlocked!</span>
+                  </span>
+                  <span className="text-[10px] font-black text-emerald-800 bg-white px-2.5 py-0.5 rounded-full border border-emerald-200/80 shadow-2xs uppercase tracking-wider shrink-0">
+                    FREE
+                  </span>
+                </div>
+
+                {/* Estimated Delivery Row Inside Same Card */}
+                <div className="flex items-center justify-between bg-[#F8F9FA] px-3.5 py-2.5 rounded-[16px] border border-[#E5E7EB]/80">
+                  <span className="flex items-center gap-2 text-slate-700 font-semibold text-[12.5px]">
+                    <Clock className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>Estimated Delivery</span>
+                  </span>
+                  <span className="font-bold text-slate-900 text-[12.5px] bg-white px-2.5 py-0.5 rounded-full border border-slate-200/80 shadow-2xs">
+                    20–30 mins
+                  </span>
+                </div>
+
+                {/* Products List Inside Same Card */}
+                <div className="bg-white rounded-[20px] border border-[#E5E7EB]/90 overflow-hidden divide-y divide-slate-100">
+                  {items.map((item) => (
+                    <CartItemRow
+                      key={item.id}
+                      item={item}
+                      onIncrease={handleIncrease}
+                      onDecrease={handleDecrease}
+                      onRequestRemove={handleRequestRemove}
+                    />
+                  ))}
+                </div>
+              </>
             )}
-
-            {/* Desktop Optional Close Button */}
-            <button
-              type="button"
-              onClick={handleClose}
-              className="hidden sm:flex w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 items-center justify-center transition-all hover:scale-105 active:scale-90 border border-slate-200/80 cursor-pointer shadow-2xs"
-              aria-label="Close"
-            >
-              <X className="w-4.5 h-4.5 stroke-[2.2]" />
-            </button>
           </div>
-        </header>
 
-        {/* Free Delivery Promise Banner */}
-        {items.length > 0 && (
-          <div className="px-4 py-2.5 sm:px-6 bg-gradient-to-r from-emerald-50 to-teal-50/50 border-b border-emerald-100/80 flex items-center justify-between text-xs shrink-0">
-            <span className="flex items-center gap-2 text-emerald-800 font-bold">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>0–5 km Free Delivery Unlocked!</span>
-            </span>
-            <span className="text-[10px] font-black text-emerald-800 bg-white px-2.5 py-0.5 rounded-full border border-emerald-200 shadow-2xs uppercase tracking-wider">
-              FREE
-            </span>
-          </div>
-        )}
-
-        {/* Scrollable Items List & Bill Breakdown */}
-        <div className="modal-scroll-container flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 select-text pb-32 sm:pb-36">
-          {items.length === 0 ? (
-            /* Empty State */
-            <div className="py-20 flex flex-col items-center justify-center text-center space-y-4 text-slate-400">
-              <div className="w-20 h-20 rounded-3xl bg-white border border-slate-200/80 shadow-sm flex items-center justify-center text-slate-400">
-                <ShoppingBag className="w-10 h-10 stroke-[1.8]" />
-              </div>
-              <div>
-                <h3 className="font-heading font-extrabold text-xl text-slate-900 tracking-tight">
-                  Your order is empty
-                </h3>
-                <p className="text-xs text-slate-500 max-w-xs mt-1 leading-relaxed">
-                  Explore fresh dishes and add your favorites to get started!
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={handleClose}
-                className="mt-2 px-6 py-3 bg-slate-950 hover:bg-slate-800 text-white text-xs font-heading font-extrabold rounded-full shadow-md transition-all active:scale-95 cursor-pointer flex items-center gap-2"
-              >
-                <UtensilsCrossed className="w-4 h-4" />
-                <span>Browse Menu</span>
-              </button>
-            </div>
-          ) : (
+          {items.length > 0 && (
             <>
-              {/* Items Card Container */}
-              <div className="bg-white rounded-3xl border border-slate-200/80 shadow-2xs overflow-hidden divide-y divide-slate-100">
-                {items.map((item) => (
-                  <CartItemRow
-                    key={item.id}
-                    item={item}
-                    onIncrease={handleIncrease}
-                    onDecrease={handleDecrease}
-                    onRequestRemove={handleRequestRemove}
-                  />
-                ))}
-              </div>
-
-              {/* Add More Items Button */}
+              {/* Add More Items Button (Outside Below Top Card as Confirmed) */}
               <button
                 type="button"
                 onClick={handleClose}
-                className="w-full p-3.5 bg-white hover:bg-slate-50 border border-dashed border-slate-300 rounded-2xl flex items-center justify-between text-xs font-heading font-bold text-slate-800 transition-colors shadow-2xs active:scale-[0.99] cursor-pointer"
+                className="w-full p-3.5 bg-white hover:bg-slate-50/80 active:scale-[0.99] border border-dashed border-slate-300 rounded-[18px] flex items-center justify-between text-xs font-heading font-bold text-slate-800 transition-all shadow-2xs cursor-pointer"
               >
                 <div className="flex items-center gap-2">
                   <div className="w-6 h-6 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center">
@@ -549,51 +593,93 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ onProceedToCheckout, onC
                 <ArrowRight className="w-4 h-4 text-slate-400" />
               </button>
 
-              {/* Bill Summary Card */}
-              <div className="bg-white rounded-3xl border border-slate-200/80 shadow-2xs p-4 sm:p-5 space-y-3">
-                <div className="flex items-center gap-2 text-xs font-heading font-bold text-slate-900 border-b border-slate-100 pb-2.5">
-                  <Receipt className="w-4 h-4 text-slate-500" />
-                  <span>Bill Summary</span>
-                </div>
+              {/* LOYALTY & REWARD COINS (Apple Wallet Card Experience matching Order Confirmation) */}
+              {rewardRules.enabled && (
+                <div className="rounded-[20px] bg-gradient-to-br from-amber-500/[0.08] via-amber-500/[0.03] to-white border border-amber-500/20 p-4 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-9 h-9 rounded-full bg-amber-500/15 border border-amber-500/30 flex items-center justify-center p-1.5 shrink-0 shadow-2xs">
+                        <GBCoin className="w-full h-full object-contain" />
+                      </div>
+                      <span className="text-[14px] font-bold text-slate-900 tracking-tight whitespace-nowrap">
+                        {coinCalc.spendableCoins} GB Coins
+                      </span>
+                    </div>
 
-                <div className="space-y-2 text-xs">
-                  <div className="flex justify-between items-center text-slate-600">
-                    <span>Item Total ({totalItems} items)</span>
-                    <span className="font-heading font-bold text-slate-900">₹{totalAmount}</span>
+                    {earnedCoinsEstimate > 0 && (
+                      <span className="text-[11.5px] font-bold text-emerald-700 bg-emerald-500/10 px-2.5 py-1 rounded-full border border-emerald-500/20 shrink-0 whitespace-nowrap inline-flex items-center gap-1.5">
+                        <GBCoin className="w-3.5 h-3.5 object-contain inline-block" />
+                        <span>+Earn {earnedCoinsEstimate} Coins</span>
+                      </span>
+                    )}
                   </div>
 
-                  <div className="flex justify-between items-center text-slate-600">
-                    <span className="flex items-center gap-1.5">
-                      <span>Delivery Fee</span>
-                      <span className="text-[10px] text-emerald-600 bg-emerald-50 font-bold px-1.5 py-0.2 rounded">
-                        0-5 km
+                  {loggedInProfile ? (
+                    coinCalc.spendableCoins > 0 ? (
+                      coinCalc.canRedeem && coinCalc.usableCoins > 0 ? (
+                        <div className="text-[11.5px] text-emerald-700 font-semibold flex items-center gap-1.5 pt-0.5">
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>Eligible for ₹{coinCalc.usableCoins} discount at checkout</span>
+                        </div>
+                      ) : coinCalc.amountNeededForMinOrder > 0 ? (
+                        <div className="text-[11.5px] font-medium text-amber-900 pt-0.5 flex items-center gap-1 flex-wrap">
+                          <span>Add <strong>₹{coinCalc.amountNeededForMinOrder}</strong> more to unlock your</span>
+                          <span className="inline-flex items-center gap-1 font-bold">
+                            <GBCoin className="w-4 h-4 object-contain" />
+                            <span>{coinCalc.spendableCoins} GB Coins!</span>
+                          </span>
+                        </div>
+                      ) : null
+                    ) : null
+                  ) : (
+                    <div className="text-[11.5px] text-slate-600 leading-snug">
+                      Earn coins automatically on delivery with Gidhaur Bakery. Sign in anytime to redeem on your next orders.
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* SECTION: Bill Summary (iOS Receipt Card) */}
+              <div className="space-y-1.5">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 px-2">
+                  Bill Summary
+                </span>
+
+                <div className="bg-white rounded-[20px] p-4 border border-black/[0.05] shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-2.5">
+                  <div className="space-y-2 text-[13px] text-slate-600">
+                    <div className="flex justify-between items-center">
+                      <span className="font-normal text-slate-600">
+                        Items Subtotal ({totalItems} {totalItems === 1 ? 'item' : 'items'})
                       </span>
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-slate-400 line-through text-[11px]">₹40</span>
-                      <span className="font-heading font-black text-emerald-600">FREE</span>
+                      <span className="font-medium text-slate-900">₹{totalAmount}</span>
+                    </div>
+
+                    <div className="flex justify-between items-center">
+                      <span className="font-normal text-slate-600 flex items-center gap-1">
+                        Delivery Fee <span className="text-[11px] text-slate-400">(0–{freeDeliveryKm} km)</span>
+                      </span>
+                      <span className="text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded-full text-[10.5px] border border-emerald-200/70">
+                        FREE
+                      </span>
+                    </div>
+
+                    <div className="flex justify-between items-center">
+                      <span className="font-normal text-slate-600">Taxes & Restaurant Packaging</span>
+                      <span className="font-medium text-slate-500">Included</span>
                     </div>
                   </div>
 
-                  <div className="flex justify-between items-center text-slate-600">
-                    <span>Taxes & Restaurant Packaging</span>
-                    <span className="font-heading font-medium text-slate-500">Included</span>
-                  </div>
-                </div>
-
-                <div className="border-t border-slate-100 pt-3 flex justify-between items-baseline">
-                  <div>
-                    <span className="font-heading font-extrabold text-sm text-slate-950 block">
-                      To Pay
-                    </span>
-                    <span className="text-[10px] text-slate-400 font-medium">
-                      Inclusive of all taxes
-                    </span>
-                  </div>
-                  <div className="flex items-baseline gap-0.5">
-                    <span className="text-sm font-semibold text-slate-400 select-none">₹</span>
-                    <span className="font-heading font-black text-2xl text-slate-950 tracking-tight">
-                      {totalAmount}
+                  <div className="flex items-center justify-between border-t border-slate-100 pt-3">
+                    <div>
+                      <span className="text-[13px] font-bold text-slate-900 block leading-tight">
+                        To Pay
+                      </span>
+                      <span className="text-[10px] text-slate-400 font-medium">
+                        Inclusive of all taxes
+                      </span>
+                    </div>
+                    <span className="font-heading font-black text-2xl text-slate-950">
+                      ₹{totalAmount}
                     </span>
                   </div>
                 </div>

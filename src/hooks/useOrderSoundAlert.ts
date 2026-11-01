@@ -12,6 +12,7 @@ import {
   getNotificationPermissionStatus,
   requestNotificationPermission,
   registerPushSubscription,
+  triggerServerTestPush,
   syncServiceWorkerNotificationState,
   stopCurrentlyPlayingAudio,
   SoundPreset
@@ -176,10 +177,10 @@ export function useOrderSoundAlert(orders: Order[], isSoundEnabledProp?: boolean
     if (perm !== 'granted') {
       perm = await handleRequestPermission();
     } else {
-      registerPushSubscription('admin', { isAdminDevice: true }).catch(() => {});
+      await registerPushSubscription('admin', { isAdminDevice: true }).catch(() => {});
     }
 
-    // Send single test notification with vibration for phone + trigger Web Push test
+    // Send single test notification with vibration for phone + trigger Web Push test (immediate + 4s lock-screen test)
     sendNativeNotification(
       '🔔 Test Order Alert - Gidhaur Bakery',
       'Test order for ₹280. Phone ring & background notification test successful!',
@@ -189,11 +190,7 @@ export function useOrderSoundAlert(orders: Order[], isSoundEnabledProp?: boolean
         vibrate: [500, 250, 500, 250, 500],
       }
     );
-    fetch('/api/push/test', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ role: 'admin' }),
-    }).catch(() => {});
+    triggerServerTestPush('admin', 4).catch(() => {});
 
     // Start 2-minute test audio alarm
     setIsSoundTesting(true);

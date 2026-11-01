@@ -1,16 +1,57 @@
-import { doc, setDoc, serverTimestamp, writeBatch, deleteField } from 'firebase/firestore';
+import { doc, setDoc, deleteDoc, serverTimestamp, writeBatch, deleteField } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import { Product } from '../types';
 
 // Hardcoded sample/dummy products (empty set - all real products in catalog are preserved)
 export const HARDCODED_PRODUCT_NAMES = new Set<string>(['aabbcc']);
-export const CATALOG_CACHE_VERSION = 'swadeep_v7_clean_catalog';
+export const CATALOG_CACHE_VERSION = 'gidhaur_v9_unified_catalog';
 const STORAGE_KEY_CATALOG_VERSION = 'swadeep_catalog_version';
 
 const STORAGE_KEY_DELETED_IDS = 'swadeep_deleted_product_ids';
 const STORAGE_KEY_DELETED_NAMES = 'swadeep_deleted_product_names';
 const STORAGE_KEY_CACHED_PRODUCTS = 'swadeep_cached_products';
 const STORAGE_KEY_LAST_SYNC = 'swadeep_last_catalog_sync';
+const STORAGE_KEY_STOCK_OVERRIDES = 'swadeep_stock_overrides_v1';
+
+export interface StockOverrideEntry {
+  id?: string;
+  stockQuantity: number;
+  available: boolean;
+  lowStockThreshold?: number;
+  updatedAt?: string;
+  lastStockUpdated?: string;
+}
+
+export function getStockOverrides(): Record<string, StockOverrideEntry> {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_STOCK_OVERRIDES);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed;
+      }
+    }
+  } catch {}
+  return {};
+}
+
+export function recordStockOverrides(updates: Record<string, StockOverrideEntry> | StockOverrideEntry[]): void {
+  try {
+    const current = getStockOverrides();
+    const mapToMerge: Record<string, StockOverrideEntry> = {};
+    if (Array.isArray(updates)) {
+      updates.forEach((item) => {
+        if (item.id) {
+          mapToMerge[item.id] = item;
+        }
+      });
+    } else if (updates && typeof updates === 'object') {
+      Object.assign(mapToMerge, updates);
+    }
+    const merged = { ...current, ...mapToMerge };
+    localStorage.setItem(STORAGE_KEY_STOCK_OVERRIDES, JSON.stringify(merged));
+  } catch {}
+}
 
 // ==========================================
 // IndexedDB Strict Wrapper for Product Catalog
@@ -286,13 +327,15 @@ export function isProductBlacklisted(product: { id: string; name?: string }): bo
 }
 
 /**
- * Filters out all hardcoded and user-deleted products, deduplicating by ID
+ * Filters out all hardcoded and user-deleted products, deduplicating by ID,
+ * and applies any newer local stock/restock overrides so reload never reverts stock state.
  */
 export function sanitizeProducts(products: Product[]): Product[] {
   if (!Array.isArray(products)) return [];
 
   const seenIds = new Set<string>();
   const sanitized: Product[] = [];
+  const stockOverrides = getStockOverrides();
 
   for (const prod of products) {
     if (!prod || !prod.id) continue;
@@ -320,10 +363,34 @@ export function sanitizeProducts(products: Product[]): Product[] {
       cleanImages = [cleanImageUrl];
     }
 
+    // Apply persistent stock override if it is newer than or equal to product's lastStockUpdated
+    const override = stockOverrides[prod.id];
+    let effectiveStock = prod.stockQuantity;
+    let effectiveAvailable = prod.available;
+    let effectiveThreshold = prod.lowStockThreshold;
+    let effectiveLastUpdated = prod.lastStockUpdated;
+
+    if (override) {
+      const prodTime = prod.lastStockUpdated ? new Date(prod.lastStockUpdated).getTime() : 0;
+      const overrideTime = override.updatedAt ? new Date(override.updatedAt).getTime() : Date.now();
+      if (!prodTime || isNaN(prodTime) || overrideTime >= prodTime) {
+        effectiveStock = override.stockQuantity;
+        effectiveAvailable = override.available;
+        if (typeof override.lowStockThreshold === 'number') {
+          effectiveThreshold = override.lowStockThreshold;
+        }
+        effectiveLastUpdated = override.updatedAt;
+      }
+    }
+
     const cleanedProd: Product = {
       ...prod,
       imageUrl: cleanImageUrl,
       images: cleanImages,
+      ...(typeof effectiveStock === 'number' ? { stockQuantity: effectiveStock } : {}),
+      ...(typeof effectiveAvailable === 'boolean' ? { available: effectiveAvailable } : {}),
+      ...(typeof effectiveThreshold === 'number' ? { lowStockThreshold: effectiveThreshold } : {}),
+      ...(effectiveLastUpdated ? { lastStockUpdated: effectiveLastUpdated } : {}),
     };
 
     seenIds.add(prod.id);
@@ -357,52 +424,126 @@ export function getSanitizedCachedProducts(): Product[] {
   }
 }
 
-const SYNC_THROTTLE_MS = 15 * 60 * 1000; // 15 minutes throttle window
 let isSyncingCatalog = false;
 let inFlightCatalogSync: Promise<Product[]> | null = null;
 
 /**
- * Single throttled sync function that refreshes the product catalog:
- * 1. Checks throttle cooldown (at most once every 15 mins) unless force=true.
- * 2. Fetches from local server API (/api/products) - 0 Firestore reads!
- * 3. Saves to IndexedDB and localStorage.
- * 4. Dispatches 'swadeep_products_updated' event to keep UI instantly in sync.
- * 5. Strictly prevents any background Firestore read loops.
+ * Helper to read any locally saved products from Admin session (`swadeep_recent_saved_products_v1`)
  */
-export async function syncCatalogFromNetwork(force = false): Promise<Product[]> {
-  if (isSyncingCatalog && inFlightCatalogSync) {
-    return inFlightCatalogSync;
+export function getLocalRecentSavedProducts(): Product[] {
+  try {
+    const raw = localStorage.getItem('swadeep_recent_saved_products_v1');
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const deletedIds = getDeletedProductIds();
+    return parsed.filter((p: any) => p && p.id && !deletedIds.has(String(p.id)));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Merges server products with any locally created/saved products that have not yet been persisted
+ * to the server's products.json, and reconciles the delta back to /api/products/reconcile.
+ */
+export function mergeAndReconcileCatalog(
+  serverProducts: Product[],
+  localCandidates: Product[] = []
+): Product[] {
+  const deletedIds = getDeletedProductIds();
+  const recentSaved = getLocalRecentSavedProducts();
+  const cleanServer = sanitizeProducts(serverProducts);
+  const serverIdSet = new Set(cleanServer.map((p) => String(p.id)));
+
+  // Collect any valid locally-saved products missing from server response
+  const missingToPushMap = new Map<string, Product>();
+  for (const item of [...recentSaved, ...localCandidates]) {
+    if (!item || !item.id) continue;
+    const idStr = String(item.id);
+    if (deletedIds.has(idStr) || isProductBlacklisted(item)) continue;
+    if (!serverIdSet.has(idStr) && !missingToPushMap.has(idStr)) {
+      missingToPushMap.set(idStr, item);
+    }
   }
 
-  // Force automatic catalog refresh if user has older cached catalog version (e.g. unapproved items)
-  const currentVersion = localStorage.getItem(STORAGE_KEY_CATALOG_VERSION);
-  const isVersionOutdated = currentVersion !== CATALOG_CACHE_VERSION;
-  const shouldForce = force || isVersionOutdated;
+  // Also check if server still has any product that was explicitly deleted on this Admin device
+  const rawServerIds = new Set(
+    (Array.isArray(serverProducts) ? serverProducts : []).map((p: any) => String(p?.id || ''))
+  );
+  const deletedStillOnServer = Array.from(deletedIds).filter((id) => rawServerIds.has(id));
 
-  if (!shouldForce) {
-    const lastSyncStr = localStorage.getItem(STORAGE_KEY_LAST_SYNC);
-    if (lastSyncStr) {
-      const lastSync = Number(lastSyncStr);
-      if (Date.now() - lastSync < SYNC_THROTTLE_MS) {
-        // Within throttle window: return catalog already in IndexedDB or memory
-        const idb = await getProductsFromIndexedDB();
-        if (idb.length > 0) return idb;
-        const cached = getSanitizedCachedProducts();
-        if (cached.length > 0) return cached;
-      }
-    }
+  const missingToPush = Array.from(missingToPushMap.values());
+  const mergedList = sanitizeProducts([...missingToPush, ...cleanServer]);
+
+  if (missingToPush.length > 0 || deletedStillOnServer.length > 0) {
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      const staffToken = localStorage.getItem('swadeep_staff_auth_token');
+      if (staffToken) headers['X-Staff-Token'] = staffToken;
+      const fbToken = localStorage.getItem('swadeep_firebase_id_token');
+      if (fbToken) headers['X-Firebase-Token'] = fbToken;
+
+      fetch('/api/products/reconcile', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          upsertProducts: missingToPush,
+          deletedIds: deletedStillOnServer,
+        }),
+      }).catch(() => {});
+    } catch {}
+  }
+
+  return mergedList;
+}
+
+/**
+ * Single sync function that refreshes the product catalog from local server (/api/products):
+ * 1. Fetches from local server API (/api/products) - STRICTLY 0 client Firestore reads!
+ * 2. Preserves & reconciles any locally saved products (e.g. Butter, Cheese, etc.) to the server.
+ * 3. Merges any local stock overrides via sanitizeProducts.
+ * 4. Saves to IndexedDB and localStorage.
+ * 5. Dispatches 'swadeep_products_updated' event to keep UI instantly in sync.
+ */
+export async function syncCatalogFromNetwork(_force = false): Promise<Product[]> {
+  if (isSyncingCatalog && inFlightCatalogSync) {
+    return inFlightCatalogSync;
   }
 
   isSyncingCatalog = true;
   inFlightCatalogSync = (async () => {
     try {
-      // 1. Fetch from local Node API /api/products (STRICTLY 0 Firestore reads)
+      // Read existing IndexedDB & cached products BEFORE network sync so we never lose un-synced local items
+      const existingIdb = await getProductsFromIndexedDB().catch(() => [] as Product[]);
+      const existingCached = getSanitizedCachedProducts();
+      const isAdminDevice =
+        Boolean(localStorage.getItem('swadeep_is_admin_device')) ||
+        Boolean(localStorage.getItem('swadeep_staff_auth_token')) ||
+        Boolean(localStorage.getItem('swadeep_recent_saved_products_v1'));
+
+      // On non-admin customer devices, if catalog version changed, clear any stale local deleted-product filters
+      // so every customer device sees the exact master catalog count.
+      const prevVersion = localStorage.getItem(STORAGE_KEY_CATALOG_VERSION);
+      if (prevVersion !== CATALOG_CACHE_VERSION && !isAdminDevice) {
+        try {
+          localStorage.removeItem(STORAGE_KEY_DELETED_IDS);
+          localStorage.removeItem(STORAGE_KEY_DELETED_NAMES);
+        } catch {}
+      }
+
+      // 1. Fetch from local Node API /api/products (STRICTLY 0 client Firestore reads)
       try {
-        const res = await fetch('/api/products');
+        const res = await fetch('/api/products', { cache: 'no-store' });
         if (res.ok) {
           const data = await res.json();
           if (Array.isArray(data) && data.length > 0) {
-            const cleanList = sanitizeProducts(data);
+            const localCandidates = isAdminDevice
+              ? [...existingIdb, ...existingCached]
+              : [];
+            const cleanList = mergeAndReconcileCatalog(data, localCandidates);
             if (cleanList.length > 0) {
               await saveProductsToIndexedDB(cleanList);
               localStorage.setItem(STORAGE_KEY_LAST_SYNC, String(Date.now()));
@@ -417,11 +558,9 @@ export async function syncCatalogFromNetwork(force = false): Promise<Product[]> 
       }
 
       // 2. If API is unreachable, return local IndexedDB or localStorage (0 Firestore reads)
-      const existingIdb = await getProductsFromIndexedDB();
       if (existingIdb.length > 0) {
         return existingIdb;
       }
-      const existingCached = getSanitizedCachedProducts();
       if (existingCached.length > 0) {
         return existingCached;
       }
@@ -458,10 +597,6 @@ export function purgeLocalHardcodedProducts(): void {
     // Clean swadeep_cached_products
     getSanitizedCachedProducts();
     removeProductFromIndexedDB('gjpphaGqAsJ8G0obkGpn').catch(() => {});
-    if (localStorage.getItem('swadeep_purged_aabbcc_v1') !== 'done') {
-      localStorage.setItem('swadeep_purged_aabbcc_v1', 'done');
-      deleteDoc(doc(db, 'products', 'gjpphaGqAsJ8G0obkGpn')).catch(() => {});
-    }
   } catch {}
 }
 

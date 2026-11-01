@@ -1,31 +1,511 @@
+/*
+===============================================================================
+10-SECOND ROLLBACK BACKUP — PREVIOUS COMPLETE firestore.rules
+===============================================================================
 rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    // ===============================================================
+    // 20-Rule Security Hardening Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwnerEmail() {
+      return isAuthenticated() && (
+        request.auth.token.email == "deepakjeepc@gmail.com" ||
+        request.auth.token.email == "admin@swadeep.local"
+      );
+    }
+
+    function isAdminUser() {
+      return isOwnerEmail() || (
+        isAuthenticated() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+      );
+    }
+
+    function isStaffOrAdminUser() {
+      return isAdminUser() || (
+        isAuthenticated() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in [
+          'admin',
+          'rider',
+          'delivery',
+          'kitchen',
+          'chef',
+          'prep',
+          'preparing'
+        ]
+      );
+    }
+
+    // Rule 7: Strict 10-Digit Non-Repeated Phone Validation in Firestore
+    function isValidTenDigitPhone(phone) {
+      return phone is string &&
+        phone.size() == 10 &&
+        phone.matches('^[0-9]{10}$') &&
+        !(phone in [
+          '0000000000',
+          '1111111111',
+          '2222222222',
+          '3333333333',
+          '4444444444',
+          '5555555555',
+          '6666666666',
+          '7777777777',
+          '8888888888',
+          '9999999999',
+          '1234567890',
+          '0123456789',
+          '9876543210',
+          '0987654321'
+        ]);
+    }
+
+    // Rule 8 & 14: Order Schema, Length & Non-Negative Amount Validation
+    function isValidOrderPayload(data) {
+      return data.customerName is string &&
+        data.customerName.size() >= 2 &&
+        data.customerName.size() <= 80 &&
+        isValidTenDigitPhone(data.phone) &&
+        data.address is string &&
+        data.address.size() >= 5 &&
+        data.address.size() <= 300 &&
+        data.totalAmount is number &&
+        data.totalAmount >= 0 &&
+        data.totalAmount <= 500000 &&
+        data.items is list &&
+        data.items.size() >= 1 &&
+        data.items.size() <= 50 &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 250)) &&
+        (!('customerEmail' in data) || (data.customerEmail is string && data.customerEmail.size() <= 120));
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Products Catalog & Bundled Menu: Publicly readable, strictly Admin-only writable/deletable
     match /products/{productId} {
-      allow read, write: if true;
+      allow read: if true;
+      allow create, update: if isAdminUser() && request.resource.data.size() <= 60;
+      allow delete: if isAdminUser();
     }
+
+    // Deleted Products Tombstones: Publicly readable, strictly Admin-only writable/deletable
     match /deleted_products/{productId} {
-      allow read, write: if true;
+      allow read: if true;
+      allow create, update, delete: if isAdminUser();
     }
+
+    // Categories & Extras: Publicly readable, strictly Admin-only writable/deletable
+    match /categories/{categoryId} {
+      allow read: if true;
+      allow create, update, delete: if isAdminUser();
+    }
+
+    match /extras/{extraId} {
+      allow read: if true;
+      allow create, update, delete: if isAdminUser();
+    }
+
+    // Orders: Open Order Tracking (Read) + Anti-Tampering Write Protection
     match /orders/{orderId} {
-      allow read, write: if true;
+      allow get, list: if true;
+
+      allow create: if isStaffOrAdminUser() || (
+        isValidOrderPayload(request.resource.data) &&
+        request.resource.data.status == 'pending' &&
+        (!('paymentStatus' in request.resource.data) || request.resource.data.paymentStatus in ['unpaid', 'pending', 'verification_pending']) &&
+        (!('pointsCredited' in request.resource.data) || request.resource.data.pointsCredited == false)
+      );
+
+      allow update: if isStaffOrAdminUser() || (
+        isValidOrderPayload(request.resource.data) &&
+        request.resource.data.totalAmount == resource.data.totalAmount &&
+        request.resource.data.subtotal == resource.data.subtotal &&
+        request.resource.data.get('paymentStatus', 'unpaid') == resource.data.get('paymentStatus', 'unpaid') &&
+        request.resource.data.status == resource.data.status &&
+        request.resource.data.get('pointsCredited', false) == resource.data.get('pointsCredited', false)
+      );
+
+      allow delete: if isAdminUser();
     }
-    match /delivery_agents/{agentId} {
-      allow read, write: if true;
-    }
-    match /kitchen_staff/{staffId} {
-      allow read, write: if true;
-    }
+
+    // Store & Reward Rules Settings: Publicly readable, strictly Admin-only writable
     match /settings/{settingId} {
-      allow read, write: if true;
+      allow read: if true;
+      allow create, update: if isAdminUser() && (
+        !('senderEmailPassword' in request.resource.data) ||
+        request.resource.data.senderEmailPassword == '' ||
+        request.resource.data.senderEmailPassword == '••••••••'
+      );
+      allow delete: if isAdminUser();
     }
+
+    // Staff Collections: Publicly readable, Admin-only create/delete, Staff/Admin update
+    match /delivery_agents/{agentId} {
+      allow read: if true;
+      allow create, delete: if isAdminUser();
+      allow update: if isStaffOrAdminUser();
+    }
+
+    match /kitchen_staff/{staffId} {
+      allow read: if true;
+      allow create, delete: if isAdminUser();
+      allow update: if isStaffOrAdminUser();
+    }
+
+    match /preparing_staff/{staffId} {
+      allow read: if true;
+      allow create, delete: if isAdminUser();
+      allow update: if isStaffOrAdminUser();
+    }
+
+    // Customer Emails Directory (Legacy): Validate Email Format & Restrict Public Enumeration
     match /customer_emails/{emailId} {
-      allow read, write: if true;
+      allow read: if isAdminUser();
+      allow create, update: if request.resource.data.email is string &&
+        request.resource.data.email.size() >= 5 &&
+        request.resource.data.email.size() <= 120 &&
+        request.resource.data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$');
+      allow delete: if isAuthenticated();
     }
+
+    // Guest Users Directory: Document ID = 10-digit Phone Number
+    match /guests/{phone} {
+      allow read: if isAdminUser();
+      allow create: if isValidTenDigitPhone(phone) &&
+        request.resource.data.phone == phone &&
+        request.resource.data.name is string &&
+        request.resource.data.name.size() >= 1 &&
+        request.resource.data.name.size() <= 80 &&
+        (!('email' in request.resource.data) || (request.resource.data.email is string && request.resource.data.email.size() <= 120)) &&
+        (!('address' in request.resource.data) || (request.resource.data.address is string && request.resource.data.address.size() <= 300)) &&
+        (isAdminUser() || !('pendingRewardPoints' in request.resource.data) || request.resource.data.pendingRewardPoints == 0);
+      allow update: if isValidTenDigitPhone(phone) &&
+        request.resource.data.phone == phone &&
+        request.resource.data.name is string &&
+        request.resource.data.name.size() >= 1 &&
+        request.resource.data.name.size() <= 80 &&
+        (!('email' in request.resource.data) || (request.resource.data.email is string && request.resource.data.email.size() <= 120)) &&
+        (!('address' in request.resource.data) || (request.resource.data.address is string && request.resource.data.address.size() <= 300)) &&
+        (isAdminUser() || request.resource.data.get('pendingRewardPoints', 0) <= resource.data.get('pendingRewardPoints', 0));
+      allow delete: if isAuthenticated();
+    }
+
+    // User Profiles Collection: UID-based document id
+    match /users/{userId} {
+      allow get: if (isAuthenticated() && request.auth.uid == userId) || isAdminUser();
+      allow list: if isAdminUser();
+
+      allow create: if isAdminUser() || (
+        isAuthenticated() &&
+        request.auth.uid == userId &&
+        (!('role' in request.resource.data) || request.resource.data.role == 'user' || isOwnerEmail()) &&
+        (!('rewardPoints' in request.resource.data) || (
+          request.resource.data.rewardPoints is number &&
+          request.resource.data.rewardPoints >= 0 &&
+          request.resource.data.rewardPoints <= 100
+        )) &&
+        (!('pointHistory' in request.resource.data) || (
+          request.resource.data.pointHistory is list &&
+          request.resource.data.pointHistory.size() <= 10
+        ))
+      );
+
+      allow update: if isAdminUser() || (
+        isAuthenticated() &&
+        request.auth.uid == userId &&
+        request.resource.data.get('role', 'user') == resource.data.get('role', 'user') &&
+        request.resource.data.get('rewardPoints', 0) <= resource.data.get('rewardPoints', 0) &&
+        (!('pointHistory' in request.resource.data) || (
+          request.resource.data.pointHistory is list &&
+          request.resource.data.pointHistory.size() <= 10
+        ))
+      );
+
+      allow delete: if isAdminUser();
+    }
+
+    // Rule 19: Default Deny on Arbitrary Unlisted Collections (No Wildcard Open Write)
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if false;
     }
   }
 }
+===============================================================================
+*/
 
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // 20-Rule Security Hardening Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwnerEmail() {
+      return isAuthenticated() &&
+        request.auth.token.email == "deepakjeepc@gmail.com";
+    }
+
+    function isAdminUser() {
+      return isOwnerEmail() || (
+        isAuthenticated() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+      );
+    }
+
+    function isStaffOrAdminUser() {
+      return isAdminUser() || (
+        isAuthenticated() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in [
+          'admin',
+          'rider',
+          'delivery',
+          'kitchen',
+          'chef',
+          'prep',
+          'preparing'
+        ]
+      );
+    }
+
+    // Rule 7: Strict 10-Digit Non-Repeated Phone Validation in Firestore
+    function isValidTenDigitPhone(phone) {
+      return phone is string &&
+        phone.size() == 10 &&
+        phone.matches('^[0-9]{10}$') &&
+        !(phone in [
+          '0000000000',
+          '1111111111',
+          '2222222222',
+          '3333333333',
+          '4444444444',
+          '5555555555',
+          '6666666666',
+          '7777777777',
+          '8888888888',
+          '9999999999',
+          '1234567890',
+          '0123456789',
+          '9876543210',
+          '0987654321'
+        ]);
+    }
+
+    // Rule 8 & 14: Order Schema, Length & Non-Negative Amount Validation
+    function isValidOrderPayload(data) {
+      return data.customerName is string &&
+        data.customerName.size() >= 2 &&
+        data.customerName.size() <= 80 &&
+        isValidTenDigitPhone(data.phone) &&
+        data.address is string &&
+        data.address.size() >= 5 &&
+        data.address.size() <= 300 &&
+        data.totalAmount is number &&
+        data.totalAmount >= 0 &&
+        data.totalAmount <= 500000 &&
+        data.items is list &&
+        data.items.size() >= 1 &&
+        data.items.size() <= 50 &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 250)) &&
+        (!('customerEmail' in data) || (data.customerEmail is string && data.customerEmail.size() <= 120));
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Products Catalog & Bundled Menu: Publicly readable, strictly Admin-only writable/deletable
+    match /products/{productId} {
+      allow read: if true;
+      allow create, update: if isAdminUser() && request.resource.data.size() <= 60;
+      allow delete: if isAdminUser();
+    }
+
+    // Deleted Products Tombstones: Publicly readable, strictly Admin-only writable/deletable
+    match /deleted_products/{productId} {
+      allow read: if true;
+      allow create, update, delete: if isAdminUser();
+    }
+
+    // Categories & Extras: Publicly readable, strictly Admin-only writable/deletable
+    match /categories/{categoryId} {
+      allow read: if true;
+      allow create, update, delete: if isAdminUser();
+    }
+
+    match /extras/{extraId} {
+      allow read: if true;
+      allow create, update, delete: if isAdminUser();
+    }
+
+    // Orders: Open Order Tracking (Read) + Anti-Tampering Write Protection
+    match /orders/{orderId} {
+      allow get, list: if true;
+
+      allow create: if isStaffOrAdminUser() || (
+        isValidOrderPayload(request.resource.data) &&
+        request.resource.data.status == 'pending' &&
+        (!('paymentStatus' in request.resource.data) || request.resource.data.paymentStatus in ['unpaid', 'pending', 'verification_pending']) &&
+        (!('pointsCredited' in request.resource.data) || request.resource.data.pointsCredited == false)
+      );
+
+      allow update: if isStaffOrAdminUser() || (
+        isValidOrderPayload(request.resource.data) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'cancellationRequested',
+          'cancellationStatus',
+          'cancellationRequestedAt',
+          'cancellationReason',
+          'totalAmount',
+          'updatedAt'
+        ]) &&
+        request.resource.data.cancellationStatus == 'requested' &&
+        request.resource.data.totalAmount == resource.data.totalAmount &&
+        request.resource.data.subtotal == resource.data.subtotal &&
+        request.resource.data.get('paymentStatus', 'unpaid') == resource.data.get('paymentStatus', 'unpaid') &&
+        request.resource.data.status == resource.data.status &&
+        request.resource.data.get('pointsCredited', false) == resource.data.get('pointsCredited', false)
+      );
+
+      allow delete: if isAdminUser();
+    }
+
+    // Store & Reward Rules Settings: Publicly readable, strictly Admin-only writable
+    match /settings/{settingId} {
+      allow read: if true;
+      allow create, update: if isAdminUser() && (
+        !('senderEmailPassword' in request.resource.data) ||
+        request.resource.data.senderEmailPassword == '' ||
+        request.resource.data.senderEmailPassword == '••••••••'
+      );
+      allow delete: if isAdminUser();
+    }
+
+    // Staff Collections: Staff/Admin-only read & update, Admin-only create/delete
+    match /delivery_agents/{agentId} {
+      allow read: if isStaffOrAdminUser();
+      allow create, delete: if isAdminUser();
+      allow update: if isStaffOrAdminUser();
+    }
+
+    match /kitchen_staff/{staffId} {
+      allow read: if isStaffOrAdminUser();
+      allow create, delete: if isAdminUser();
+      allow update: if isStaffOrAdminUser();
+    }
+
+    match /preparing_staff/{staffId} {
+      allow read: if isStaffOrAdminUser();
+      allow create, delete: if isAdminUser();
+      allow update: if isStaffOrAdminUser();
+    }
+
+    // Customer Emails Directory (Legacy): Validate Email Format & Restrict Public Enumeration
+    match /customer_emails/{emailId} {
+      allow read: if isAdminUser();
+      allow create, update: if request.resource.data.email is string &&
+        request.resource.data.email.size() >= 5 &&
+        request.resource.data.email.size() <= 120 &&
+        request.resource.data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$');
+      allow delete: if isAdminUser();
+    }
+
+    // Guest Users Directory: Document ID = 10-digit Phone Number
+    // - Public users can NEVER list or get the guests collection (Admin-only read).
+    // - Public checkout can upsert name/email/address, but CANNOT spoof or increase pendingRewardPoints!
+    // - Only Admin can credit pendingRewardPoints when an order is marked Delivered.
+    match /guests/{phone} {
+      allow read: if isAdminUser();
+      allow create: if isValidTenDigitPhone(phone) &&
+        request.resource.data.phone == phone &&
+        request.resource.data.name is string &&
+        request.resource.data.name.size() >= 1 &&
+        request.resource.data.name.size() <= 80 &&
+        (!('email' in request.resource.data) || (request.resource.data.email is string && request.resource.data.email.size() <= 120)) &&
+        (!('address' in request.resource.data) || (request.resource.data.address is string && request.resource.data.address.size() <= 300)) &&
+        (isAdminUser() || !('pendingRewardPoints' in request.resource.data) || request.resource.data.pendingRewardPoints == 0);
+      allow update: if isValidTenDigitPhone(phone) &&
+        request.resource.data.phone == phone &&
+        request.resource.data.name is string &&
+        request.resource.data.name.size() >= 1 &&
+        request.resource.data.name.size() <= 80 &&
+        (!('email' in request.resource.data) || (request.resource.data.email is string && request.resource.data.email.size() <= 120)) &&
+        (!('address' in request.resource.data) || (request.resource.data.address is string && request.resource.data.address.size() <= 300)) &&
+        (isAdminUser() || (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'id',
+            'phone',
+            'name',
+            'email',
+            'address',
+            'totalOrders',
+            'lastOrderDate',
+            'updatedAt'
+          ]) &&
+          request.resource.data.get('pendingRewardPoints', 0) == resource.data.get('pendingRewardPoints', 0)
+        ));
+      allow delete: if isAuthenticated();
+    }
+
+    // User Profiles Collection: UID-based document id
+    // - Regular authenticated users can ONLY read their own document (request.auth.uid == userId).
+    // - Anti-Coin-Spoofing & Anti-Role-Tampering:
+    //   Client self-update is allowed ONLY IF role is unchanged AND rewardPoints <= resource.data.rewardPoints.
+    //   Crediting earned coins (+points) is strictly Admin-only!
+    match /users/{userId} {
+      allow get: if (isAuthenticated() && request.auth.uid == userId) || isAdminUser();
+      allow list: if isAdminUser();
+
+      allow create: if isAdminUser() || (
+        isAuthenticated() &&
+        request.auth.uid == userId &&
+        (!('role' in request.resource.data) || request.resource.data.role == 'user' || isOwnerEmail()) &&
+        (!('rewardPoints' in request.resource.data) || (
+          request.resource.data.rewardPoints is number &&
+          request.resource.data.rewardPoints >= 0 &&
+          request.resource.data.rewardPoints <= 100
+        )) &&
+        (!('pointHistory' in request.resource.data) || (
+          request.resource.data.pointHistory is list &&
+          request.resource.data.pointHistory.size() <= 10
+        ))
+      );
+
+      allow update: if isAdminUser() || (
+        isAuthenticated() &&
+        request.auth.uid == userId &&
+        request.resource.data.get('role', 'user') == resource.data.get('role', 'user') &&
+        request.resource.data.get('rewardPoints', 0) <= resource.data.get('rewardPoints', 0) &&
+        (!('pointHistory' in request.resource.data) || (
+          request.resource.data.pointHistory is list &&
+          request.resource.data.pointHistory.size() <= 10
+        ))
+      );
+
+      allow delete: if isAdminUser();
+    }
+
+    // Rule 19: Default Deny on Arbitrary Unlisted Collections (No Wildcard Open Write)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

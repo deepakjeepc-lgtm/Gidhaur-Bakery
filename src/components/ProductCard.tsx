@@ -283,7 +283,7 @@ const ProductCardComponent: React.FC<ProductCardProps> = ({
       onMouseLeave={hasMultipleImages ? () => setIsHovered(false) : undefined}
       className={`product-card-container group bg-white p-2.5 sm:p-3.5 transition-shadow duration-200 cursor-pointer flex flex-col justify-between relative overflow-hidden select-none active:scale-[0.99] ${
         isSquare
-          ? 'rounded-none border-0 outline-none shadow-[0_6px_18px_-2px_rgba(15,23,42,0.08),0_2px_6px_-1px_rgba(15,23,42,0.05)] hover:shadow-[0_12px_28px_-3px_rgba(15,23,42,0.13),0_4px_10px_-2px_rgba(15,23,42,0.06)]'
+          ? 'rounded-2xl sm:rounded-2xl border border-slate-100/90 shadow-[0_4px_16px_-2px_rgba(15,23,42,0.06)] hover:shadow-[0_10px_24px_-3px_rgba(15,23,42,0.1)]'
           : 'rounded-2xl sm:rounded-3xl border border-slate-100/90 shadow-[0_2px_8px_rgba(15,23,42,0.03)] hover:shadow-[0_8px_24px_rgba(15,23,42,0.07)] hover:border-slate-200/90'
       }`}
       id={`product-card-${product.id}`}

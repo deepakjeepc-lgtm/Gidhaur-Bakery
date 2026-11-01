@@ -1,62 +1,131 @@
-# Implementation Plan: Background Notifications (PWA & APK), Android Top Status Bar + Bottom Edge-to-Edge Fix (No Bottom Black Strip) & `AABBCC` Removal
+# One-Pass Security Gap Fix Plan (Rules-Focused, Zero Flow Breakage)
 
-## 1. Objective & Root Cause Analysis
-
-1. **Android Top Status Bar Visibility + Bottom Edge-to-Edge Fullscreen (No Bottom "Black Patti")**
-   - **Top Status Bar Root Cause**: Both `/public/manifest.json` and `/public/manifest.webmanifest` specify `"display_override": ["fullscreen", "standalone", ...]`. Because `"fullscreen"` is listed first, Android PWAs and APK builders (TWA / WebAPK / WebView wrappers) enter Android's immersive fullscreen mode (`SYSTEM_UI_FLAG_FULLSCREEN`), hiding the top status bar.
-   - **Bottom Black Strip ("Black Patti") Root Cause**: On Android gesture navigation devices (with the bottom home indicator pill), a black strip appears at the bottom when:
-     1. The viewport or root container (`100vh` / `100dvh`) stops above the gesture navigation inset (`env(safe-area-inset-bottom)`), exposing the underlying black WebView/window canvas, or
-     2. Fixed bottom sheets/modals (`CheckoutModal`, `ProductModal`, `OrderSuccessModal`, `CartDrawer`) use `max-h-[100dvh]` without extending their surface background through `env(safe-area-inset-bottom, 0px)` to the very bottom pixel (`100lvh` / `bottom: 0`), or
-     3. `<meta name="theme-color">` and `html, body` background colors aren't dynamically synchronized with the active surface (`#f6f8fb` / `#ffffff` on Storefront, `#0A0A0C` on Admin/Staff portals).
-   - **Fix**:
-     - Remove `"fullscreen"` from `display_override` in `/public/manifest.json` and `/public/manifest.webmanifest` so `"standalone"` is primary—keeping the **top system status bar always visible**.
-     - Keep `viewport-fit=cover` in `/index.html` and configure `html, body, #root` in `/src/index.css` to stretch across the full physical screen (`min-height: 100lvh; min-height: -webkit-fill-available; bottom: 0`) with matching surface backgrounds (`#f6f8fb` for Storefront, `#0A0A0C` for Admin Console) so the bottom home indicator area is drawn edge-to-edge over the app background instead of a black bar.
-     - Update bottom-anchored modals/drawers and navigation (`MobileBottomNav.tsx`, `CartDrawer.tsx`, `CheckoutModal.tsx`, `ProductModal.tsx`, `OrderSuccessModal.tsx`) so their backgrounds extend flush to `bottom: 0` with internal `padding-bottom: max(env(safe-area-inset-bottom, 0px), ...)`—giving a true edge-to-edge bottom fullscreen look with zero black strip ("black patti").
-
-2. **Notifications When App is Closed or Removed from Background (Customer + Admin)**
-   - **Root Cause**:
-     - Notifications currently only fire from foreground React components (`TrackOrderPage.tsx` for customers and `useOrderSoundAlert.ts` in `AdminDashboard.tsx` for admins). When the app is closed or swiped away from background recents, React unmounts and nothing wakes up the Service Worker.
-     - `/public/sw.js` lacks a `push` event listener, background sync / periodic check handlers, and Web Push (`PushManager`) subscription integration with `server.ts`.
-   - **Fix (Zero Extra Firestore Reads/Writes)**:
-     - **Web Push (`web-push` VAPID) + Service Worker (`push` event in `/public/sw.js`)**:
-       - Auto-generate & persist VAPID keys in `data/store.json` on `server.ts` and expose `GET /api/push/vapid-public-key` and `POST /api/push/subscribe`.
-       - When Admin logs in / opens Admin Panel (or enables notifications), subscribe the device's Service Worker `pushManager` with `role: 'admin'`.
-       - When a Customer places an order or tracks an order, subscribe the device's Service Worker `pushManager` with `role: 'customer'`, linked to their `orderId` and `phone`.
-       - Whenever an order is created (`POST /api/orders`) or its status changes (`PATCH /api/orders/:id`), `server.ts` immediately dispatches a native Web Push notification payload to matching Admin and Customer subscriptions—waking up `/public/sw.js` even when the app is completely closed!
-     - **Service Worker Background Sync & APK WebView Support**:
-       - Add `push`, `sync`, `periodicsync`, and background order-status check handlers in `/public/sw.js` against `/api/orders` (0 Firestore reads) so APK builders and installed PWAs reliably show lock-screen & status-bar notifications.
-       - Run customer & admin live SSE notification monitoring (`subscribeToLiveSync`) globally in `App.tsx` whenever the device has active customer orders today or an active Admin session.
-
-3. **Permanent Removal of `AABBCC` Product**
-   - **Root Cause**: A test product with `"id": "gjpphaGqAsJ8G0obkGpn"` and `"name": "AABBCC"` (`price: 1`, category `"Burgers"`) exists in `data/products.json` along with its image files in `public/product-images/`.
-   - **Fix**:
-     - Permanently remove `"gjpphaGqAsJ8G0obkGpn"` (`AABBCC`) from `data/products.json` and delete `/public/product-images/gjpphagqasj8g0obkgpn-aabbcc*.webp`.
-     - Add `"gjpphaGqAsJ8G0obkGpn"` and normalized name `"aabbcc"` to `isProductBlacklisted()` in `src/services/productService.ts` and bump `CATALOG_CACHE_VERSION` so all devices immediately purge it from `localStorage`, `IndexedDB`, and Firestore `products` collection if present.
-
-4. **Additional Glitches Identified & Fixed**
-   - **Kitchen, Preparing, Admin & Track Order Server Sync Glitch**: `KitchenDisplayPage.tsx` and `PreparingDisplayPage.tsx` updated Firestore when marking orders `preparing` or `out_for_delivery`, but did not send `PATCH /api/orders/:id` to `server.ts`. Similarly, `AdminDashboard.tsx` (`handleAcceptCancellation` / `handleDeclineCancellation`) and `TrackOrderPage.tsx` (customer cancellation request) did not `PATCH /api/orders/:id`. Adding lightweight `fetch('/api/orders/' + id, { method: 'PATCH', ... })` calls ensures `server.ts` always stays in sync and triggers instant SSE + background Web Push notifications for every status change with **0 extra Firestore reads**.
+Based on a complete line-by-line audit of `firestore.rules`, `src/`, `server.ts`, `vite.config.ts`, and `public/`, here is the exact execution plan for **Fixes 1–6** following your Absolute Rules.
 
 ---
 
-## 2. Planned File Changes
+## Code Audit Findings & Planned Actions (Fixes 1–6)
 
-- **`/public/manifest.json` & `/public/manifest.webmanifest`**:
-  - Remove `"fullscreen"` from `display_override` so Android PWAs and APK builds use `"standalone"` mode and always keep the top system status bar visible.
-- **`/index.html`, `/src/index.css` & `/src/App.tsx`**:
-  - Keep `viewport-fit=cover` and dynamically sync `<meta name="theme-color">` and root/body background colors (`#f6f8fb` / `#ffffff` on Storefront, `#0A0A0C` on Admin/Staff portals) so the top status bar stays visible and the bottom gesture home-indicator bar has **zero black strip ("black patti")**.
-  - Update bottom-fixed containers and modals (`MobileBottomNav.tsx`, `CartDrawer.tsx`, `CheckoutModal.tsx`, `ProductModal.tsx`, `OrderSuccessModal.tsx`) so their surface backgrounds bleed seamlessly through `env(safe-area-inset-bottom, 0px)` to the bottom screen edge.
-  - Attach global customer & admin background notification registration and SSE status listeners in `App.tsx` (0 Firestore reads).
-- **`/public/sw.js`**:
-  - Add `push` event listener to display high-priority native Android/iOS notifications (`vibrate`, `renotify: true`, `requireInteraction: true`, lock-screen action buttons) when the app is completely closed.
-  - Improve `notificationclick` to deep-link directly to `/#admin` for Admin alerts or `/#track` for Customer order updates.
-  - Add lightweight background sync / periodic check support for APK WebView wrappers.
-- **`/server.ts`**:
-  - Add Web Push (`web-push`) VAPID key management and `/api/push/vapid-public-key`, `/api/push/subscribe`, and `/api/push/test` endpoints.
-  - Automatically trigger Web Push notifications to registered **Admin** devices on new orders / cancellation requests, and to registered **Customer** devices on order status transitions (`accepted`, `preparing`, `out_for_delivery`, `delivered`, `rejected`).
-  - Auto-filter any `AABBCC` product from `loadProducts()`.
-- **`/src/utils/sound.ts` & `/src/services/customerNotificationService.ts`**:
-  - Add `registerPushSubscription(role, meta)` helper that connects the Service Worker `pushManager` to `/api/push/subscribe` seamlessly when notification permission is granted.
-- **`/src/components/admin/AdminDashboard.tsx`, `/src/components/kitchen/KitchenDisplayPage.tsx`, `/src/components/preparing/PreparingDisplayPage.tsx`, `/src/components/TrackOrderPage.tsx`**:
-  - Ensure all status transitions and cancellation requests also `PATCH /api/orders/:id` so background push notifications fire on every milestone.
-- **`/data/products.json` & `/src/services/productService.ts`**:
-  - Permanently delete the `AABBCC` product (`gjpphaGqAsJ8G0obkGpn`) and its WebP images, blacklist `aabbcc` in `isProductBlacklisted()`, and bump `CATALOG_CACHE_VERSION` so cached copies are wiped across all browsers/devices.
+### FIX 1: Remove `"admin@swadeep.local"` & Hardcoded Admin Emails
+- **Code Evidence**:
+  - `firestore.rules:14-19`: `isOwnerEmail()` currently checks `request.auth.token.email == "deepakjeepc@gmail.com" || request.auth.token.email == "admin@swadeep.local"`.
+  - `src/components/customerUserHelper.ts:279-283`: `isUserAdminEmail()` already checks only `clean === 'deepakjeepc@gmail.com'`.
+  - `server.ts:1508`: `isVerifiedOwnerEmail` already checks only `verifiedFbUser.email === 'deepakjeepc@gmail.com'`. (`server.ts:1376-1377` only lists `'admin@gidhaurbakery.com'` and `'admin@swadeep.com'` inside `BLOCKED_LEGACY_EMAILS` to block them).
+- **Planned Change (`APPLIED`)**:
+  - Update `isOwnerEmail()` in `firestore.rules` to keep **only** `request.auth.token.email == "deepakjeepc@gmail.com"` (without `email_verified`, preserving Email/Password login).
+  - Keep `isAdminUser()` checking `isOwnerEmail() || (isAuthenticated() && exists(.../users/$(request.auth.uid)) && get(.../users/$(request.auth.uid)).data.role == 'admin')`.
+  - Include the complete old `firestore.rules` in a comment block at the top of `firestore.rules` for instant rollback.
+
+---
+
+### FIX 2: Lock `orders` Update to Customer-Only Fields
+- **Code Evidence (All Customer/Guest Order Updates in `src/`)**:
+  1. `src/components/TrackOrderPage.tsx:1234-1240` (Customer Order Cancellation Request):
+     ```ts
+     const orderDocRef = doc(db, 'orders', targetOrder.id);
+     await updateDoc(orderDocRef, {
+       cancellationRequested: true,
+       cancellationStatus: 'requested',
+       cancellationRequestedAt: serverTimestamp(),
+       totalAmount: Number(targetOrder.totalAmount) || 0,
+     }).catch(() => {});
+     ```
+     Fields touched: `cancellationRequested`, `cancellationStatus`, `cancellationRequestedAt`, `totalAmount` (unchanged value).
+  2. `src/components/OrderSuccessModal.tsx:144-149` ("Already paid? Tap here to confirm"):
+     Attempts to write `paymentStatus: 'paid'`, `paymentMethod: 'upi'`, `paidAt: serverTimestamp()`. This is already blocked by current `firestore.rules:130` (`paymentStatus` must remain unchanged) so customers cannot self-mark orders as paid.
+  3. No customer rating, review, or feedback fields are written to `orders` anywhere in `src/`.
+- **Planned Change (`APPLIED`)**:
+  - Keep `get`, `list`, `create`, and `delete` on `/orders/{orderId}` completely unchanged.
+  - Lock `allow update` on `/orders/{orderId}` so that:
+    - `isStaffOrAdminUser()` remains unchanged.
+    - Non-staff/non-admin updates must satisfy `request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cancellationRequested', 'cancellationStatus', 'cancellationRequestedAt', 'cancellationReason', 'totalAmount', 'updatedAt'])`, AND `request.resource.data.cancellationStatus == 'requested'`, AND all existing price/status/points invariants (`totalAmount == resource.data.totalAmount`, `status == resource.data.status`, `paymentStatus` unchanged, `pointsCredited` unchanged).
+
+---
+
+### FIX 3: Staff Collections (`delivery_agents`, `kitchen_staff`, `preparing_staff`)
+- **Code Evidence**:
+  - In `src/services/staffService.ts:140-244` and `src/components/customerUserHelper.ts:433-486`, all staff accounts (`rider`, `kitchen`, `prep`) are managed as Firebase Auth users with profiles in `users/{uid}` and derived via `deriveRoleStaffFromRegisteredUsers()`.
+  - Staff login (`src/components/CustomerAuthScreen.tsx:135` -> `loginCustomerAccount` in `src/components/customerUserHelper.ts:1059-1083`) signs in directly with Firebase Auth (`signInWithEmailAndPassword`) and reads `users/{uid}`.
+  - Zero code paths in `src/` read or write the legacy Firestore collections `delivery_agents`, `kitchen_staff`, or `preparing_staff` while logged out (or during customer order tracking).
+  - Furthermore, `src/components/customerUserHelper.ts:1203-1224` (`adminResetStaffPassword`) never writes plaintext passwords to Firestore.
+- **Planned Change (`APPLIED`)**:
+  - Change `allow read: if true;` to `allow read: if isStaffOrAdminUser();` on `/delivery_agents/{agentId}`, `/kitchen_staff/{staffId}`, and `/preparing_staff/{staffId}` in `firestore.rules`.
+
+---
+
+### FIX 4: `users` Signup (`rewardPoints` & `role`)
+- **Code Evidence**:
+  - **Signup Bonus & Guest Coin Migration Exist**:
+    - `src/components/customerUserHelper.ts:90, 127`: `welcomeBonusCoins: 50` (configurable up to 100 in Admin Reward Settings).
+    - `src/components/customerUserHelper.ts:713-740` (`fetchCustomerProfile` initial seed) and `src/components/customerUserHelper.ts:989-1028` (`registerCustomerAccount`):
+      ```ts
+      const welcomeCoins = rules.enabled ? Math.min(100, Math.max(0, rules.welcomeBonusCoins)) : 0;
+      const guestLockedCoins = rules.enabled ? Math.max(0, Math.floor(Number(matchedGuest?.pendingRewardPoints) || 0)) : 0;
+      const initialTotalCoins = userRole === 'admin'
+        ? welcomeCoins + guestLockedCoins
+        : Math.min(100, welcomeCoins + guestLockedCoins);
+      ```
+  - Setting `rewardPoints == 0` on `users` create would break customer signup whenever Welcome Bonus Coins (`welcomeBonusCoins: 50`) or Guest-to-Account coin migration is enabled.
+- **Planned Decision (`SKIPPED` changing limit to 0; kept existing `<= 100` cap & strict role lock)**:
+  - Per your instruction (*"If a signup bonus exists, keep the current limit and report it. Role can never be set by the user (except the owner email)"*), we keep `rewardPoints >= 0 && rewardPoints <= 100` on `users` `create`, and enforce that non-admin users can only set `role == 'user'` (unless `isOwnerEmail()`).
+
+---
+
+### FIX 5: `guests` and `customer_emails`
+- **Code Evidence**:
+  1. **`delete` check (Guest-to-Account Migration)**:
+     - `src/services/customerEmailService.ts:353-375` (`removeGuestByPhone`) executes `guardedDeleteDoc(doc(db, 'guests', cleanPhone))` and is called by non-admin authenticated customers during:
+       - Registration (`src/components/customerUserHelper.ts:1047`)
+       - Profile load (`src/components/customerUserHelper.ts:693`)
+       - Phone verification (`src/components/customerUserHelper.ts:1263`)
+       - Logged-in checkout (`src/services/customerEmailService.ts:209`)
+     - Changing `guests` `allow delete` to `isAdminUser()` would cause Firestore permission errors during guest-to-account migration (though wrapped in `.catch(() => {})`, it would leave stale duplicate guest records in the Admin Guest tab after a guest registers).
+     - By contrast, `customer_emails` is never deleted by customer client code, so `customer_emails` `allow delete` can be tightened to `isAdminUser()`.
+  2. **`guests` `update` check**:
+     - During guest checkout, `recordGuestOrder` (`src/services/customerEmailService.ts:248-267`) writes:
+       ```ts
+       const firestorePayload: Record<string, any> = {
+         id: cleanPhone,
+         phone: cleanPhone,
+         name: cleanName,
+         address: cleanAddress,
+         totalOrders: increment(1),
+         lastOrderDate: now,
+         updatedAt: serverTimestamp(),
+       };
+       if (cleanEmail) {
+         firestorePayload.email = cleanEmail;
+       }
+       ```
+     - If we restricted `guests` `update` strictly to `['name', 'email', 'address', 'updatedAt']` without `id`, `phone`, `totalOrders`, and `lastOrderDate`, repeat guest checkouts would fail their Firestore `guests/{phone}` update.
+  3. **Checkout `try/catch` protection**:
+     - `recordGuestOrder` (`src/services/customerEmailService.ts:247-270`) already has an internal `try/catch`, and in `src/components/CheckoutModal.tsx:438-444` we will also wrap `recordCustomerEmail(...)` in `try { ... } catch {}` with `.catch(() => {})` so a denied `guests`/`customer_emails` write can never interrupt checkout.
+- **Planned Change**:
+  - **`customer_emails` `delete` (`APPLIED`)**: Change `allow delete` from `isAuthenticated()` to `isAdminUser()`.
+  - **`guests` `delete` (`SKIPPED`)**: Keep `allow delete: if isAuthenticated();` because guest-to-account migration (`removeGuestByPhone`) deletes `guests/{phone}` from the customer client upon signup/login.
+  - **`guests` `update` (`APPLIED`)**: Restrict non-admin updates via `request.resource.data.diff(resource.data).affectedKeys().hasOnly(['id', 'phone', 'name', 'email', 'address', 'totalOrders', 'lastOrderDate', 'updatedAt'])` and ensure `pendingRewardPoints` cannot be modified or increased (`request.resource.data.get('pendingRewardPoints', 0) == resource.data.get('pendingRewardPoints', 0)`).
+  - **`src/components/CheckoutModal.tsx:438-444` (`APPLIED`)**: Wrap `recordCustomerEmail(...)` in `try { ... } catch {}` and `.catch(() => {})`.
+
+---
+
+### FIX 6: `settings` Secret Audit (`senderEmailPassword`)
+- **Code Evidence**:
+  - `src/components/admin/PaymentSettings.tsx:433`: When saving settings to Firestore (`saveRestaurantSettings(updated)`), `senderEmailPassword` is masked as `'••••••••'` or `''`. The real `senderEmailPassword` is only sent in `serverSettingsPayload` to `POST /api/settings` (`PaymentSettings.tsx:438-449`).
+  - `firestore.rules:141-145`: Already blocks writing any `senderEmailPassword` to `/settings/{settingId}` unless it is `''` or `'••••••••'`.
+  - **Edge Case Found**: In `src/components/customerUserHelper.ts:140-147`, `saveRewardRules()` reads `getLocalRestaurantSettings()` and calls `saveRestaurantSettings(updatedSettings)`. Also, `src/services/staffService.ts:398-408` (`saveRestaurantSettings`) writes `...settings` to `doc(db, 'settings', 'restaurant')`. If an older cached setting in `localStorage` contained a non-masked `senderEmailPassword`, `saveRestaurantSettings` would attempt to write it and fail the Firestore rule.
+  - **Where to check in Firebase Console**: Collection `settings` -> Document `restaurant` -> Field `senderEmailPassword` (plus `settings/staff_directory` if any legacy staff data existed).
+- **Planned Change (`APPLIED`)**:
+  - Keep `settings` `read` public (`allow read: if true;`) and keep the `senderEmailPassword` rule guard in `firestore.rules`.
+  - In `src/services/staffService.ts:398-408` (`saveRestaurantSettings`), explicitly sanitize `senderEmailPassword: settings.senderEmailPassword ? '••••••••' : ''` before calling `guardedSetDoc(doc(db, 'settings', 'restaurant'), ...)` so no code path can ever write a raw password to Firestore `settings/restaurant`.
+
+---
+
+## Summary of Files to Modify Upon Approval
+1. `/firestore.rules`:
+   - Add full old `firestore.rules` in a top comment block for rollback.
+   - Apply Fix 1 (`isOwnerEmail`), Fix 2 (`orders` update field lock), Fix 3 (`delivery_agents`, `kitchen_staff`, `preparing_staff` read locked to `isStaffOrAdminUser()`), and Fix 5 (`customer_emails` delete locked to `isAdminUser()`, `guests` update locked to allowed guest checkout fields with `pendingRewardPoints` unchanged).
+   - Deploy updated rules via Firebase `DeployRules`.
+2. `/src/components/CheckoutModal.tsx`:
+   - Wrap `recordCustomerEmail(...)` in `try/catch` + `.catch(() => {})` (Fix 5).
+3. `/src/services/staffService.ts`:
+   - Sanitize `senderEmailPassword` inside `saveRestaurantSettings()` before writing to `settings/restaurant` (Fix 6).

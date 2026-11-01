@@ -2,6 +2,9 @@ import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
+import { installSecurityFetchInterceptor } from './utils/securityClient';
+
+installSecurityFetchInterceptor();
 
 // Prevent unhandled rejection crashes when browser backgrounds tab or closes IndexedDB
 if (typeof window !== 'undefined') {

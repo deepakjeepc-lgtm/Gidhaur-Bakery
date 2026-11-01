@@ -44,7 +44,7 @@
     overflow-x: clip;
     margin: 0;
     padding: 0;
-    background-color: #f6f8fb;
+    background-color: #FFFFFF;
     -webkit-overflow-scrolling: touch;
   }
 
@@ -60,7 +60,7 @@
     padding: 0;
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     color: #0f172a;
-    background-color: #f6f8fb;
+    background-color: #FFFFFF;
     letter-spacing: 0.015em;
     -webkit-font-smoothing: antialiased !important;
     -moz-osx-font-smoothing: grayscale !important;
@@ -71,8 +71,9 @@
 
   html.admin-mode-active,
   body.admin-mode-active {
-    background-color: #0A0A0C !important;
-    color: #FFFFFF;
+    background-color: #F2F2F7 !important;
+    color: #1C1C1E !important;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", sans-serif !important;
   }
 
   #root {
@@ -117,58 +118,57 @@
   }
 }
 
-/* Luxury Architectural Admin & Staff Console — Permanent OLED Dark Mode (#0A0A0C) */
+/* Apple Human Interface Guidelines (macOS / iOS) — Strict Solid Light Mode Admin Foundation */
 :root {
-  --admin-bg: #0A0A0C;
-  --admin-surface: #141418;
-  --admin-surface-elevated: #18181D;
-  --admin-input-bg: #18181D;
-  --admin-border: #26262B;
-  --admin-border-strong: #2E2E36;
-  --admin-text: #FFFFFF;
-  --admin-text-secondary: #F5F5F7;
-  --admin-muted: #A1A1AA;
-  --admin-cta-bg: #FFFFFF;
-  --admin-cta-text: #111111;
-  --admin-accent-red: #CC0000;
-  --admin-accent-amber: #B45309;
+  --admin-bg: #F2F2F7;
+  --admin-surface: #FFFFFF;
+  --admin-surface-elevated: #F2F2F7;
+  --admin-input-bg: #FFFFFF;
+  --admin-border: #E5E5EA;
+  --admin-border-strong: #D1D1D6;
+  --admin-text: #1C1C1E;
+  --admin-text-secondary: #636366;
+  --admin-muted: #8E8E93;
+  --admin-tab-inactive: #636366;
+  --admin-cta-bg: #007AFF;
+  --admin-cta-hover: #0066D6;
+  --admin-cta-text: #FFFFFF;
+  --admin-accent-red: #FF3B30;
+  --admin-accent-amber: #FF9500;
+  --admin-accent-green: #34C759;
 }
 
 .admin-curator-console {
   background-color: var(--admin-bg) !important;
   color: var(--admin-text) !important;
-  font-family: "Plus Jakarta Sans", system-ui, -apple-system, Inter, Helvetica, Arial, sans-serif !important;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", sans-serif !important;
   font-variant-numeric: tabular-nums !important;
-  font-feature-settings: "tnum" 1, "cv02" 1, "cv03" 1, "cv04" 1, "cv11" 1 !important;
   -webkit-font-smoothing: antialiased !important;
   -moz-osx-font-smoothing: grayscale !important;
   text-rendering: optimizeLegibility !important;
-  letter-spacing: 0.02em;
+  letter-spacing: -0.01em;
 }
 
 .admin-curator-console h1,
 .admin-curator-console h2,
 .admin-curator-console h3,
 .admin-curator-console h4 {
-  font-family: "Plus Jakarta Sans", system-ui, -apple-system, Inter, Helvetica, Arial, sans-serif !important;
-  font-weight: 700 !important;
-  font-size: 13px;
-  letter-spacing: 0.10em !important;
-  color: var(--admin-text) !important;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", sans-serif !important;
+  color: var(--admin-text);
+  letter-spacing: -0.015em;
 }
 
 .admin-curator-console .font-mono {
-  font-family: "Plus Jakarta Sans", system-ui, -apple-system, Inter, Helvetica, Arial, sans-serif !important;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", sans-serif !important;
   font-variant-numeric: tabular-nums !important;
 }
 
-/* Strip GPU-heavy blurs, fuzzy drop-shadows, and transition delays inside Admin Curator Console */
+/* Important Rule: Strict Solid Mode — Zero Glassmorphism, Liquid Glass, or backdrop-blur in Admin Panel */
 .admin-curator-console *,
 .admin-curator-console *::before,
 .admin-curator-console *::after {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
-  box-shadow: none !important;
   text-shadow: none !important;
 }
 
@@ -178,7 +178,7 @@
 
 .admin-curator-console ::-webkit-scrollbar-thumb {
   background: var(--admin-border-strong);
-  border-radius: 0px;
+  border-radius: 9999px;
 }
 
 .admin-curator-console ::-webkit-scrollbar-thumb:hover {
@@ -336,8 +336,9 @@
   transform-origin: bottom center;
 }
 
-.animate-backdrop-in {
-  animation: backdropFadeIn 0.24s ease-out forwards;
+.animate-backdrop-in,
+.animate-fadeIn {
+  animation: backdropFadeIn 0.2s ease-out forwards;
 }
 
 .animate-backdrop-out {
@@ -443,242 +444,254 @@
 }
 
 /* ==========================================================================
-   LUXURY ARCHITECTURAL ADMIN & STAFF CONSOLE — STRICT GEOMETRY & TYPOGRAPHY
+   APPLE HUMAN INTERFACE GUIDELINES — STRICT SOLID LIGHT MODE & EMPHASIZED TYPOGRAPHY
    ========================================================================== */
 
-/* 1. Sharp 0px Architectural Square Edges (No Pill Buttons or Fuzzy Curves) */
+/* 1. Native Apple Font Hierarchy, Emphasized Weights & Zero Blur for Admin Console */
 .admin-curator-console,
 .admin-curator-console * {
-  border-radius: 0px !important;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Inter", "Segoe UI", sans-serif !important;
   font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
-/* 2.A MICRO LABELS, SECTION HEADERS & EYEBROWS:
-   UPPERCASE, Weight 700/800, 10px–11px, Extended Tracking +0.18em (+0.16em to +0.22em), Muted Zinc #A1A1AA */
-.admin-curator-console label,
-.admin-curator-console label span,
-.admin-curator-console th,
-.admin-curator-console th span,
-.admin-curator-console .admin-card-label,
-.admin-curator-console .admin-card-label span,
-.admin-curator-console .admin-micro-label,
-.admin-curator-console .admin-micro-label span,
-.admin-curator-console .admin-badge,
-.admin-curator-console .admin-badge span,
-.admin-curator-console .admin-status-pill,
-.admin-curator-console .admin-status-pill span {
-  font-family: "Plus Jakarta Sans", system-ui, -apple-system, Inter, Helvetica, Arial, sans-serif !important;
-  text-transform: uppercase !important;
-  font-weight: 700 !important;
-  font-size: 10.5px !important;
-  letter-spacing: 0.18em !important;
-  color: var(--admin-muted) !important;
+.admin-curator-console {
+  font-weight: 500;
+  color: #1D1D1F;
+  letter-spacing: -0.01em;
 }
 
-/* 2.B COMPONENT TITLES & CARD HEADINGS:
-   Weight 700, 12px–14px, Moderate Tracking +0.10em (+0.08em to +0.12em), High Contrast Pure White #FFFFFF */
-.admin-curator-console h1,
-.admin-curator-console h1 span,
-.admin-curator-console h2,
-.admin-curator-console h2 span,
-.admin-curator-console h3,
-.admin-curator-console h3 span,
-.admin-curator-console h4,
-.admin-curator-console h4 span,
-.admin-curator-console .admin-section-title,
-.admin-curator-console .card-heading {
-  font-family: "Plus Jakarta Sans", system-ui, -apple-system, Inter, Helvetica, Arial, sans-serif !important;
-  font-weight: 700 !important;
-  font-size: 13px !important;
-  letter-spacing: 0.10em !important;
-  color: var(--admin-text) !important;
+/* Enforce minimum 500 weight on body text & neutralize wide tracking in Admin Panel */
+.admin-curator-console .font-normal,
+.admin-curator-console .font-light,
+.admin-curator-console .font-thin {
+  font-weight: 500 !important;
 }
 
-/* 2.C INPUT FIELDS & DROPDOWNS:
-   BG #18181D (Dark), 1px solid #2E2E36, 12px/13px Weight 600 SemiBold */
-.admin-curator-console input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),
+.admin-curator-console .tracking-wider,
+.admin-curator-console .tracking-widest,
+.admin-curator-console .tracking-wide,
+.admin-curator-console .tracking-\[0\.04em\],
+.admin-curator-console .tracking-\[0\.05em\],
+.admin-curator-console .tracking-\[0\.06em\],
+.admin-curator-console .tracking-\[0\.08em\],
+.admin-curator-console .tracking-\[0\.1em\],
+.admin-curator-console .tracking-\[0\.12em\],
+.admin-curator-console .tracking-\[0\.14em\],
+.admin-curator-console .tracking-\[0\.15em\] {
+  letter-spacing: -0.01em !important;
+}
+
+/* Enforce Semibold (600) & Strict Title Case (Zero Uppercase) on all Admin Buttons */
+.admin-curator-console button {
+  font-weight: 600;
+  font-size: 13px;
+  letter-spacing: -0.01em !important;
+  text-transform: none !important;
+}
+
+.admin-curator-console button *,
+.admin-curator-console button.uppercase,
+.admin-curator-console button .uppercase {
+  text-transform: none !important;
+  letter-spacing: -0.01em !important;
+}
+
+.admin-curator-console nav button {
+  font-weight: 600;
+  font-size: 13px;
+  letter-spacing: -0.01em !important;
+}
+
+/* Enforce Semibold (600) on all Form Labels & Badges */
+.admin-curator-console label {
+  font-weight: 600 !important;
+  font-size: 12px !important;
+  color: #1D1D1F !important;
+  letter-spacing: -0.01em !important;
+}
+
+.admin-curator-console .rounded-none,
+.admin-curator-console .rounded-sm {
+  border-radius: 8px !important;
+}
+
+.admin-curator-console .rounded-md {
+  border-radius: 8px !important;
+}
+
+/* 2. Input Fields & Dropdowns: Native Apple Inset Field */
+.admin-curator-console input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not(.apple-stepper-input),
 .admin-curator-console select,
 .admin-curator-console textarea {
-  background-color: var(--admin-input-bg) !important;
-  border: 1px solid var(--admin-border-strong) !important;
-  font-family: "Plus Jakarta Sans", system-ui, -apple-system, Inter, Helvetica, Arial, sans-serif !important;
-  font-size: 12.5px !important;
-  font-weight: 600 !important;
-  color: var(--admin-text-secondary) !important;
-  letter-spacing: 0.04em !important;
-  font-variant-numeric: tabular-nums !important;
+  background-color: #FFFFFF !important;
+  border: 1px solid #D1D1D6 !important;
+  border-radius: 8px !important;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Inter", "Segoe UI", sans-serif !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  color: #1D1D1F !important;
+  letter-spacing: -0.01em !important;
+  transition: border-color 150ms ease, box-shadow 150ms ease !important;
 }
 
 .admin-curator-console input::placeholder,
 .admin-curator-console textarea::placeholder {
-  color: #A1A1AA !important;
+  color: #8E8E93 !important;
   font-weight: 500 !important;
-  letter-spacing: 0.14em !important;
+  font-size: 13px !important;
+  letter-spacing: -0.01em !important;
 }
 
-.admin-curator-console input:focus,
+.admin-curator-console input:not(.apple-stepper-input):focus,
 .admin-curator-console select:focus,
 .admin-curator-console textarea:focus {
-  border-color: var(--admin-text) !important;
+  border-color: #007AFF !important;
+  box-shadow: 0 0 0 2px rgba(0, 122, 255, 0.2) !important;
   outline: none !important;
 }
 
-/* Tabular Numbers for Currency, Prices, Dates, Order Codes, and Quantities */
-.admin-curator-console .font-mono,
-.admin-curator-console .font-price,
-.admin-curator-console .font-amount,
-.admin-curator-console [class*="font-mono"] {
-  font-family: "Plus Jakarta Sans", system-ui, -apple-system, Inter, Helvetica, Arial, sans-serif !important;
-  font-variant-numeric: tabular-nums !important;
-  font-feature-settings: "tnum" 1, "cv11" 1 !important;
-}
-
-/* 2.D ACTION BUTTONS, NAVIGATION TABS & CTA BADGES:
-   Sharp 0-radius, UPPERCASE, Weight 700, 11px/12px, Wide Tracking +0.18em (including nested spans) */
-.admin-curator-console button,
-.admin-curator-console button span,
-.admin-curator-console a.admin-action-btn,
-.admin-curator-console a.admin-action-btn span,
-.admin-curator-console .admin-action-btn,
-.admin-curator-console .admin-action-btn span,
-.admin-curator-console .admin-sub-tab,
-.admin-curator-console .admin-sub-tab span,
-.admin-curator-console .admin-filter-pill,
-.admin-curator-console .admin-filter-pill span,
-.admin-curator-console .admin-top-tab,
-.admin-curator-console .admin-top-tab span,
-.admin-curator-console nav button,
-.admin-curator-console nav button span {
-  font-family: "Plus Jakarta Sans", system-ui, -apple-system, Inter, Helvetica, Arial, sans-serif !important;
-  text-transform: uppercase !important;
-  font-weight: 700 !important;
-  font-size: 11px !important;
-  letter-spacing: 0.18em !important;
-  font-variant-numeric: tabular-nums !important;
-}
-
-/* Primary Solid Architectural CTA Buttons:
-   Permanent Dark Mode -> Pure White #FFFFFF bg with #111111 text */
-.admin-curator-console button[type="submit"],
-.admin-curator-console .admin-primary-cta,
-.admin-curator-console button.bg-\[\#FF5500\],
-.admin-curator-console button.bg-\[\#FFFFFF\],
-.admin-curator-console button.bg-slate-950,
-.admin-curator-console button.bg-indigo-600 {
-  background-color: var(--admin-cta-bg) !important;
-  color: var(--admin-cta-text) !important;
-  border: 1px solid var(--admin-cta-bg) !important;
-}
-
-.admin-curator-console button[type="submit"] *,
-.admin-curator-console .admin-primary-cta *,
-.admin-curator-console button.bg-\[\#FF5500\] *,
-.admin-curator-console button.bg-\[\#FFFFFF\] *,
-.admin-curator-console button.bg-slate-950 *,
-.admin-curator-console button.bg-indigo-600 * {
-  color: var(--admin-cta-text) !important;
-}
-
-/* Product & Customer Names & Body Prose */
-.admin-curator-console .product-name,
-.admin-curator-console .customer-name {
-  font-family: "Plus Jakarta Sans", system-ui, -apple-system, Inter, Helvetica, Arial, sans-serif !important;
-  letter-spacing: 0.04em !important;
-  line-height: 1.4 !important;
-  font-weight: 700 !important;
-  color: var(--admin-text) !important;
-}
-
-.admin-curator-console .admin-prose,
-.admin-curator-console .product-desc,
-.admin-curator-console p:not([class*="uppercase"]) {
-  letter-spacing: 0.015em !important;
-  line-height: 1.5 !important;
-  font-weight: 400;
-}
-
-/* 3. PERMANENT OLED DARK MODE SURFACE, CANVAS & BORDER ADAPTATION */
-.admin-curator-console .bg-\[\#0A0A0A\],
-.admin-curator-console .bg-\[\#0A0A0C\],
+/* 3. Adapt Legacy Dark Surfaces in Admin Sub-Screens to Solid Apple Light Surfaces */
 .admin-curator-console.bg-\[\#0A0A0A\],
-.admin-curator-console.bg-\[\#f1f5f9\],
-.admin-curator-console.bg-\[\#f8fafc\],
-.admin-curator-console.bg-slate-50,
-.admin-curator-console .bg-\[\#f1f5f9\],
-.admin-curator-console .bg-\[\#f8fafc\],
-.admin-curator-console .bg-slate-50 {
-  background-color: var(--admin-bg) !important;
+.admin-curator-console.bg-\[\#0A0A0C\],
+.admin-curator-console .bg-\[\#0A0A0A\]:not(button),
+.admin-curator-console .bg-\[\#0A0A0C\]:not(button) {
+  background-color: #F2F2F7 !important;
 }
 
-.admin-curator-console .bg-\[\#18181B\],
-.admin-curator-console .bg-\[\#141418\],
-.admin-curator-console .bg-white,
-.admin-curator-console .bg-white\/95,
-.admin-curator-console .bg-slate-900 {
-  background-color: var(--admin-surface) !important;
+.admin-curator-console .bg-\[\#18181B\]:not(button),
+.admin-curator-console .bg-\[\#141418\]:not(button) {
+  background-color: #FFFFFF !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  border-radius: 16px;
 }
 
-.admin-curator-console .bg-\[\#121212\],
-.admin-curator-console .bg-\[\#18181D\],
-.admin-curator-console .bg-\[\#242427\],
-.admin-curator-console .bg-slate-100,
-.admin-curator-console .bg-slate-800 {
-  background-color: var(--admin-surface-elevated) !important;
+.admin-curator-console .bg-\[\#121212\]:not(button),
+.admin-curator-console .bg-\[\#18181D\]:not(button),
+.admin-curator-console .bg-\[\#242427\]:not(button) {
+  background-color: #F2F2F7 !important;
+  border-radius: 12px;
 }
 
+/* Force solid white on any translucent white surfaces in Admin Panel */
+.admin-curator-console .bg-white\/80,
+.admin-curator-console .bg-white\/70,
+.admin-curator-console .bg-white\/90,
+.admin-curator-console .bg-white\/60 {
+  background-color: #FFFFFF !important;
+}
+
+/* Secondary buttons in sub-screens */
+.admin-curator-console button.bg-\[\#18181B\],
+.admin-curator-console button.bg-\[\#121212\],
+.admin-curator-console button.bg-\[\#18181D\],
+.admin-curator-console button.bg-\[\#0A0A0A\] {
+  background-color: #F2F2F7 !important;
+  color: #1D1D1F !important;
+  border: 1px solid #E5E5EA !important;
+  border-radius: 8px !important;
+  font-weight: 600 !important;
+}
+
+.admin-curator-console button.bg-\[\#18181B\]:hover,
+.admin-curator-console button.bg-\[\#121212\]:hover,
+.admin-curator-console button.bg-\[\#18181D\]:hover,
+.admin-curator-console button.bg-\[\#0A0A0A\]:hover {
+  background-color: #E5E5EA !important;
+  color: #1D1D1F !important;
+}
+
+/* Primary CTA buttons in sub-screens */
+.admin-curator-console button.bg-\[\#FF5500\] {
+  background-color: #007AFF !important;
+  color: #FFFFFF !important;
+  border-color: #007AFF !important;
+  border-radius: 8px !important;
+  font-weight: 600 !important;
+  box-shadow: 0 1px 2px rgba(0, 122, 255, 0.2) !important;
+}
+
+.admin-curator-console button.bg-\[\#FF5500\]:hover {
+  background-color: #0066D6 !important;
+  border-color: #0066D6 !important;
+}
+
+.admin-curator-console button.bg-\[\#FF5500\] *,
+.admin-curator-console button.bg-\[\#0071E3\] * {
+  color: #FFFFFF !important;
+}
+
+/* Ensure Customer Profile View preserves authentic user styling even inside Admin Console */
+#customer-profile-fullscreen-view,
+#customer-profile-fullscreen-view * {
+  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
+}
+
+#customer-profile-fullscreen-view #profile-general-group button,
+#customer-profile-fullscreen-view #profile-member-benefits-group button,
+#customer-profile-fullscreen-view button#profile-row-user-profile,
+#customer-profile-fullscreen-view button#profile-row-my-liked,
+#customer-profile-fullscreen-view button#profile-row-my-orders,
+#customer-profile-fullscreen-view button#profile-row-admin-panel,
+#customer-profile-fullscreen-view button#profile-row-otp-login,
+#customer-profile-fullscreen-view button#profile-row-saved-addresses,
+#customer-profile-fullscreen-view button#profile-row-birthday-celebration,
+#customer-profile-fullscreen-view button#profile-row-rewards-wallet,
+#customer-profile-fullscreen-view button#profile-row-custom-cake-studio {
+  background-color: #FFFFFF !important;
+  color: #111827 !important;
+  border-color: #F2F2F7 !important;
+  border-radius: 0px !important;
+  box-shadow: none !important;
+}
+
+#customer-profile-fullscreen-view #profile-general-group button:hover,
+#customer-profile-fullscreen-view #profile-member-benefits-group button:hover {
+  background-color: #F9FAFB !important;
+}
+
+#customer-profile-fullscreen-view #profile-general-group button:active,
+#customer-profile-fullscreen-view #profile-member-benefits-group button:active {
+  background-color: #F3F4F6 !important;
+}
+
+#customer-profile-fullscreen-view button#profile-logout-btn {
+  background-color: #FEF2F2 !important;
+  color: #DC2626 !important;
+  border-color: rgba(252, 165, 165, 0.4) !important;
+}
+#customer-profile-fullscreen-view button#profile-logout-btn * {
+  color: #DC2626 !important;
+}
+
+/* Borders in sub-screens */
 .admin-curator-console .border-\[\#27272A\],
 .admin-curator-console .border-\[\#26262B\],
 .admin-curator-console .border-\[\#2E2E36\],
-.admin-curator-console .border-\[\#3F3F46\],
-.admin-curator-console .border-slate-200,
-.admin-curator-console .border-slate-200\/80,
-.admin-curator-console .border-slate-200\/90,
-.admin-curator-console .border-slate-300,
-.admin-curator-console .border-slate-700,
-.admin-curator-console .border-slate-800 {
-  border-color: var(--admin-border) !important;
+.admin-curator-console .border-\[\#3F3F46\] {
+  border-color: #E5E5EA !important;
 }
 
-.admin-curator-console .text-\[\#FFFFFF\]:not(button *):not(button),
-.admin-curator-console .text-white:not(button *):not(button),
-.admin-curator-console .text-slate-900:not(button *):not(button),
-.admin-curator-console .text-slate-800:not(button *):not(button) {
-  color: var(--admin-text) !important;
+/* Text colors in sub-screens */
+.admin-curator-console .text-\[\#FFFFFF\]:not(button):not(button *):not(.bg-\[\#0071E3\]):not(.bg-\[\#007AFF\]):not(.bg-\[\#FF5500\]):not(.bg-\[\#EF4444\]):not(.bg-\[\#FF3B30\]):not(.bg-\[\#10B981\]):not(.bg-\[\#34C759\]),
+.admin-curator-console .text-\[\#F5F5F7\]:not(button):not(button *),
+.admin-curator-console .text-\[\#F4F4F5\]:not(button):not(button *),
+.admin-curator-console .text-\[\#E4E4E7\]:not(button):not(button *) {
+  color: #1D1D1F !important;
 }
 
-.admin-curator-console .text-\[\#A1A1AA\],
-.admin-curator-console .text-\[\#71717A\],
-.admin-curator-console .text-slate-500,
-.admin-curator-console .text-slate-400,
-.admin-curator-console .text-slate-600 {
-  color: var(--admin-muted) !important;
+.admin-curator-console .text-\[\#A1A1AA\]:not(button *),
+.admin-curator-console .text-\[\#71717A\]:not(button *) {
+  color: #48484A !important;
 }
 
-/* Accent Highlight Tokens: Academic Deep Red #CC0000 & Gold Warm Amber #B45309 */
-.admin-curator-console .text-\[\#EF4444\],
-.admin-curator-console .text-red-600,
-.admin-curator-console .text-rose-600 {
-  color: var(--admin-accent-red) !important;
+/* Modal overlays in Admin Panel: Solid clean dim without blur */
+.admin-curator-console .bg-black\/80,
+.admin-curator-console .bg-\[\#0A0A0A\]\/80,
+.admin-curator-console .bg-\[\#0A0A0A\]\/85 {
+  background-color: rgba(28, 28, 30, 0.35) !important;
 }
-
-.admin-curator-console .border-\[\#EF4444\],
-.admin-curator-console .border-red-500 {
-  border-color: var(--admin-accent-red) !important;
-}
-
-.admin-curator-console .text-\[\#F59E0B\],
-.admin-curator-console .text-amber-600,
-.admin-curator-console .text-orange-600 {
-  color: var(--admin-accent-amber) !important;
-}
-
-/* 0ms Zero-Lag Architecture: Eliminate transition overhead in Admin Console */
-.admin-curator-console button,
-.admin-curator-console a,
-.admin-curator-console div {
-  transition-duration: 0ms !important;
-  animation-duration: 0ms !important;
-}
-
-
 

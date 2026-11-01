@@ -11,24 +11,18 @@ interface CategoryFilterProps {
   categoryCounts: Record<string, number>;
   favoriteCount?: number;
   iconsMap?: Record<string, CategoryDetail>;
-  isDiwaliActive?: boolean;
-  activeColor?: string;
-  inactiveColor?: string;
 }
 
 const CategoryFilterComponent: React.FC<CategoryFilterProps> = ({
   categories,
   activeCategory,
   onSelectCategory,
-  categoryCounts: _categoryCounts,
+  categoryCounts,
   favoriteCount = 0,
   iconsMap = {},
-  isDiwaliActive: _isDiwaliActive = false,
-  activeColor,
-  inactiveColor,
 }) => {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const nonAllCategories = categories.filter((c) => c !== 'All');
+  const nonAllCategories = categories.filter((c) => c !== 'All' && c !== 'Liked');
 
   const handleTabClick = (category: string, e: React.MouseEvent<HTMLButtonElement>) => {
     triggerHaptic('selection');
@@ -44,108 +38,165 @@ const CategoryFilterComponent: React.FC<CategoryFilterProps> = ({
     }
   };
 
-  const defaultActiveColor = activeColor || 'var(--category-active-color, #0f172a)';
-  const defaultInactiveColor = inactiveColor || 'var(--category-inactive-color, #64748b)';
+  const getCountForCategory = (cat: string): number => {
+    if (cat === 'All') return categoryCounts['All'] ?? 0;
+    if (typeof categoryCounts[cat] === 'number') return categoryCounts[cat];
+    const lower = cat.trim().toLowerCase();
+    const norm = lower.replace(/&/g, 'and').replace(/\s+/g, ' ');
+    let total = 0;
+    for (const [k, v] of Object.entries(categoryCounts)) {
+      if (k === 'All') continue;
+      const kLower = k.trim().toLowerCase();
+      const kNorm = kLower.replace(/&/g, 'and').replace(/\s+/g, ' ');
+      if (kLower === lower || kNorm === norm) {
+        total += v;
+      }
+    }
+    return total;
+  };
+
+  const isAllActive = activeCategory === 'All';
+  const isLikedActive = activeCategory === 'Liked';
+  const allCount = getCountForCategory('All');
+  const visibleCategories = nonAllCategories.filter((cat) => getCountForCategory(cat) > 0);
 
   return (
     <nav
       aria-label="Categories"
-      className="w-full box-border select-none"
+      className="w-full bg-transparent border-none shadow-none box-border select-none pointer-events-none"
     >
       <div
         ref={scrollContainerRef}
-        className="flex items-center gap-4 sm:gap-6 overflow-x-auto no-scrollbar py-1 px-2.5 sm:px-3 w-full max-w-full scroll-smooth"
+        className="pointer-events-auto bg-transparent border-none shadow-none flex items-center gap-2 overflow-x-auto no-scrollbar py-2.5 px-3.5 w-full max-w-full scroll-smooth"
       >
-        {/* 1. 'All' Category (Large SVG Icon on Top, Bold Name Below, No bottom indicator to prevent dead space) */}
+        {/* 1. 'All' Capsule Pill */}
         <button
           key="All"
           type="button"
           onClick={(e) => handleTabClick('All', e)}
-          className="flex flex-col items-center justify-center gap-1 min-w-[56px] sm:min-w-[64px] cursor-pointer group shrink-0 active:scale-95 transition-all focus:outline-none"
+          className={
+            isAllActive
+              ? 'pointer-events-auto bg-[#111827] text-[#FFFFFF] border border-[#111827] px-3 py-1.5 rounded-full text-[12.5px] gap-1.5 flex items-center shrink-0 shadow-[0_4px_14px_rgba(0,0,0,0.08)] transition-all cursor-pointer active:scale-95 focus:outline-none'
+              : 'pointer-events-auto bg-[#FFFFFF] border border-[#E5E7EB] hover:border-[#D1D5DB] text-[#374151] px-3 py-1.5 rounded-full text-[12.5px] gap-1.5 flex items-center shrink-0 shadow-[0_4px_14px_rgba(0,0,0,0.08)] transition-all cursor-pointer active:scale-95 focus:outline-none'
+          }
           id="cat-btn-all"
         >
-          <div style={{ color: activeCategory === 'All' ? defaultActiveColor : defaultInactiveColor }}>
-            <Layers
-              className={`w-7 h-7 sm:w-8 sm:h-8 transition-all duration-200 ${
-                activeCategory === 'All'
-                  ? 'stroke-[2] scale-105 opacity-100'
-                  : 'stroke-[1.6] opacity-75 group-hover:opacity-100'
-              }`}
-            />
-          </div>
+          <Layers
+            className={
+              isAllActive
+                ? 'w-[15px] h-[15px] text-[#FFFFFF] shrink-0'
+                : 'w-[15px] h-[15px] text-[#6B7280] shrink-0'
+            }
+          />
           <span
-            style={{ color: activeCategory === 'All' ? defaultActiveColor : defaultInactiveColor }}
-            className={`font-heading tracking-tight text-xs transition-all duration-200 ${
-              activeCategory === 'All'
-                ? 'font-extrabold opacity-100'
-                : 'font-bold opacity-75 group-hover:opacity-100'
-            }`}
+            className={
+              isAllActive
+                ? 'font-bold text-[12.5px] text-[#FFFFFF] whitespace-nowrap'
+                : 'font-semibold text-[12.5px] text-[#374151] whitespace-nowrap'
+            }
           >
             All
           </span>
+          <span
+            className={
+              isAllActive
+                ? 'bg-white/15 text-[#FFFFFF] font-semibold text-[10.5px] px-1.5 py-0.5 rounded-full leading-none'
+                : 'bg-[#F3F4F6] text-[#4B5563] font-semibold text-[10.5px] px-1.5 py-0.5 rounded-full leading-none'
+            }
+          >
+            {allCount}
+          </span>
         </button>
 
-        {/* 2. 'Liked' Category (Only if items are favorited) */}
-        {favoriteCount > 0 && (
-          <button
-            key="Liked"
-            type="button"
-            onClick={(e) => handleTabClick('Liked', e)}
-            className="flex flex-col items-center justify-center gap-1 min-w-[56px] sm:min-w-[64px] cursor-pointer group shrink-0 active:scale-95 transition-all focus:outline-none"
-            id="cat-btn-liked"
+        {/* 2. 'Liked' Special Heart Capsule Pill */}
+        <button
+          key="Liked"
+          type="button"
+          onClick={(e) => handleTabClick('Liked', e)}
+          className={
+            isLikedActive
+              ? 'pointer-events-auto bg-[#E11D48] text-white border border-[#E11D48] px-3 py-1.5 rounded-full text-[12.5px] gap-1.5 flex items-center shrink-0 shadow-[0_4px_14px_rgba(0,0,0,0.08)] transition-all cursor-pointer active:scale-95 focus:outline-none'
+              : 'pointer-events-auto bg-[#FFF5F5] border border-[#FECACA] text-[#E11D48] px-3 py-1.5 rounded-full text-[12.5px] gap-1.5 flex items-center shrink-0 shadow-[0_4px_14px_rgba(0,0,0,0.08)] transition-all cursor-pointer active:scale-95 focus:outline-none'
+          }
+          id="cat-btn-liked"
+        >
+          <Heart
+            className={
+              isLikedActive
+                ? 'w-[15px] h-[15px] text-white fill-white shrink-0'
+                : 'w-[15px] h-[15px] text-[#F43F5E] fill-[#F43F5E] shrink-0'
+            }
+          />
+          <span
+            className={
+              isLikedActive
+                ? 'font-bold text-[12.5px] text-white whitespace-nowrap'
+                : 'font-bold text-[12.5px] text-[#E11D48] whitespace-nowrap'
+            }
           >
-            <Heart
-              className={`w-7 h-7 sm:w-8 sm:h-8 transition-all duration-200 ${
-                activeCategory === 'Liked'
-                  ? 'text-rose-600 fill-rose-600 stroke-[2] scale-105 opacity-100'
-                  : 'text-slate-500 group-hover:text-rose-500 stroke-[1.6] opacity-75 group-hover:opacity-100'
-              }`}
-            />
-            <span
-              className={`font-heading tracking-tight text-xs transition-all duration-200 ${
-                activeCategory === 'Liked'
-                  ? 'font-extrabold text-rose-600 opacity-100'
-                  : 'font-bold text-slate-700 opacity-75 group-hover:opacity-100'
-              }`}
-            >
-              Liked
-            </span>
-          </button>
-        )}
+            Liked
+          </span>
+          <span
+            className={
+              isLikedActive
+                ? 'bg-white/20 text-white font-bold text-[10.5px] px-1.5 py-0.5 rounded-full leading-none'
+                : 'bg-[#FFE4E6] text-[#E11D48] font-bold text-[10.5px] px-1.5 py-0.5 rounded-full leading-none'
+            }
+          >
+            {favoriteCount}
+          </span>
+        </button>
 
-        {/* 3. Product Categories (Donuts, Burger, PanCake, Pizza, Cakes, etc.) */}
-        {nonAllCategories.map((cat) => {
+        {/* 3. Standard Category Capsule Pills (Only categories with count > 0) */}
+        {visibleCategories.map((cat) => {
           const isActive = activeCategory === cat;
-          const iconVisual = iconsMap[cat];
+          const rawIconVisual = iconsMap[cat];
+          // Force clean SVG icon for capsule pills (if saved visual is emoji, fallback to smart SVG icon)
+          const svgIconVisual =
+            rawIconVisual &&
+            (rawIconVisual.iconType === 'lucide' ||
+              rawIconVisual.iconType === 'svg' ||
+              rawIconVisual.iconType === 'custom_svg')
+              ? rawIconVisual
+              : undefined;
+          const count = getCountForCategory(cat);
 
           return (
             <button
               key={cat}
               type="button"
               onClick={(e) => handleTabClick(cat, e)}
-              className="flex flex-col items-center justify-center gap-1 min-w-[56px] sm:min-w-[64px] cursor-pointer group shrink-0 active:scale-95 transition-all focus:outline-none"
+              className={
+                isActive
+                  ? 'pointer-events-auto bg-[#111827] text-[#FFFFFF] border border-[#111827] px-3 py-1.5 rounded-full text-[12.5px] gap-1.5 flex items-center shrink-0 shadow-[0_4px_14px_rgba(0,0,0,0.08)] transition-all cursor-pointer active:scale-95 focus:outline-none'
+                  : 'pointer-events-auto bg-[#FFFFFF] border border-[#E5E7EB] hover:border-[#D1D5DB] text-[#374151] px-3 py-1.5 rounded-full text-[12.5px] gap-1.5 flex items-center shrink-0 shadow-[0_4px_14px_rgba(0,0,0,0.08)] transition-all cursor-pointer active:scale-95 focus:outline-none'
+              }
               id={`cat-btn-${cat.toLowerCase().replace(/\s+/g, '-')}`}
             >
-              <div style={{ color: isActive ? defaultActiveColor : defaultInactiveColor }}>
-                {renderCategoryIcon(
-                  iconVisual,
-                  cat,
-                  `w-7 h-7 sm:w-8 sm:h-8 transition-all duration-200 ${
-                    isActive
-                      ? 'stroke-[2] scale-105 opacity-100'
-                      : 'stroke-[1.6] opacity-75 group-hover:opacity-100'
-                  }`
-                )}
-              </div>
+              {renderCategoryIcon(
+                svgIconVisual,
+                cat,
+                isActive
+                  ? 'w-[15px] h-[15px] text-[#FFFFFF] shrink-0'
+                  : 'w-[15px] h-[15px] text-[#6B7280] shrink-0'
+              )}
               <span
-                style={{ color: isActive ? defaultActiveColor : defaultInactiveColor }}
-                className={`font-heading tracking-tight text-xs transition-all duration-200 ${
+                className={
                   isActive
-                    ? 'font-extrabold opacity-100'
-                    : 'font-bold opacity-75 group-hover:opacity-100'
-                }`}
+                    ? 'font-bold text-[12.5px] text-[#FFFFFF] whitespace-nowrap'
+                    : 'font-semibold text-[12.5px] text-[#374151] whitespace-nowrap'
+                }
               >
                 {cat}
+              </span>
+              <span
+                className={
+                  isActive
+                    ? 'bg-white/15 text-[#FFFFFF] font-semibold text-[10.5px] px-1.5 py-0.5 rounded-full leading-none'
+                    : 'bg-[#F3F4F6] text-[#4B5563] font-semibold text-[10.5px] px-1.5 py-0.5 rounded-full leading-none'
+                }
+              >
+                {count}
               </span>
             </button>
           );
