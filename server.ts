@@ -1858,11 +1858,17 @@ app.get('/api/sync/events', (req, res) => {
 
 // Products endpoints (for resilient offline & high-speed zero-latency caching)
 const PRODUCTS_FILE = path.join(DATA_DIR, 'products.json');
+const PUBLIC_PRODUCTS_FILE = path.join(process.cwd(), 'public', 'products.json');
 
 function loadProducts(): any[] {
   try {
-    if (fs.existsSync(PRODUCTS_FILE)) {
-      const raw = fs.readFileSync(PRODUCTS_FILE, 'utf-8');
+    const sourceFile = fs.existsSync(PRODUCTS_FILE)
+      ? PRODUCTS_FILE
+      : fs.existsSync(PUBLIC_PRODUCTS_FILE)
+      ? PUBLIC_PRODUCTS_FILE
+      : '';
+    if (sourceFile) {
+      const raw = fs.readFileSync(sourceFile, 'utf-8');
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
         return parsed.filter(
@@ -1880,14 +1886,25 @@ function loadProducts(): any[] {
 }
 
 function saveProducts(prods: any[]) {
+  const serialized = JSON.stringify(prods, null, 2);
   try {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
     }
-    fs.writeFileSync(PRODUCTS_FILE, JSON.stringify(prods, null, 2), 'utf-8');
+    fs.writeFileSync(PRODUCTS_FILE, serialized, 'utf-8');
   } catch (err) {
     console.error('Error saving products.json:', err);
   }
+  try {
+    const publicDir = path.join(process.cwd(), 'public');
+    if (fs.existsSync(publicDir)) {
+      fs.writeFileSync(PUBLIC_PRODUCTS_FILE, serialized, 'utf-8');
+    }
+    const distDir = path.join(process.cwd(), 'dist');
+    if (fs.existsSync(distDir)) {
+      fs.writeFileSync(path.join(distDir, 'products.json'), serialized, 'utf-8');
+    }
+  } catch {}
 }
 
 async function saveBase64ImageToServer(dataUrl: string, nameHint: string): Promise<string> {

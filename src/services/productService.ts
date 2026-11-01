@@ -1,16 +1,17 @@
-import { doc, setDoc, deleteDoc, serverTimestamp, writeBatch, deleteField } from 'firebase/firestore';
+import { doc, setDoc, deleteDoc, serverTimestamp, writeBatch, deleteField, collection, getDocs } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import { Product } from '../types';
 
 // Hardcoded sample/dummy products (empty set - all real products in catalog are preserved)
 export const HARDCODED_PRODUCT_NAMES = new Set<string>(['aabbcc']);
-export const CATALOG_CACHE_VERSION = 'gidhaur_v9_unified_catalog';
+export const CATALOG_CACHE_VERSION = 'gidhaur_v10_unified_catalog';
 const STORAGE_KEY_CATALOG_VERSION = 'swadeep_catalog_version';
 
 const STORAGE_KEY_DELETED_IDS = 'swadeep_deleted_product_ids';
 const STORAGE_KEY_DELETED_NAMES = 'swadeep_deleted_product_names';
 const STORAGE_KEY_CACHED_PRODUCTS = 'swadeep_cached_products';
 const STORAGE_KEY_LAST_SYNC = 'swadeep_last_catalog_sync';
+const STORAGE_KEY_LAST_FIRESTORE_SYNC = 'swadeep_last_firestore_catalog_sync';
 const STORAGE_KEY_STOCK_OVERRIDES = 'swadeep_stock_overrides_v1';
 
 export interface StockOverrideEntry {
@@ -534,10 +535,11 @@ export async function syncCatalogFromNetwork(_force = false): Promise<Product[]>
         } catch {}
       }
 
-      // 1. Fetch from local Node API /api/products (STRICTLY 0 client Firestore reads)
+      // 1. Fetch from local Node API /api/products (0 client Firestore reads when Express server is running)
       try {
         const res = await fetch('/api/products', { cache: 'no-store' });
-        if (res.ok) {
+        const contentType = res.headers.get('content-type') || '';
+        if (res.ok && contentType.includes('application/json')) {
           const data = await res.json();
           if (Array.isArray(data) && data.length > 0) {
             const localCandidates = isAdminDevice
@@ -557,7 +559,116 @@ export async function syncCatalogFromNetwork(_force = false): Promise<Product[]>
         console.warn('API products fetch note:', err);
       }
 
-      // 2. If API is unreachable, return local IndexedDB or localStorage (0 Firestore reads)
+      // 2. Static CDN Fallback (/products.json) for Vercel / GitHub static hosting (0ms, 0 Firestore reads!)
+      let staticCatalog: Product[] = [];
+      try {
+        const staticRes = await fetch('/products.json', { cache: 'no-store' });
+        const staticContentType = staticRes.headers.get('content-type') || '';
+        if (staticRes.ok && staticContentType.includes('application/json')) {
+          const staticData = await staticRes.json();
+          if (Array.isArray(staticData) && staticData.length > 0) {
+            const localCandidates = isAdminDevice
+              ? [...existingIdb, ...existingCached]
+              : [];
+            staticCatalog = mergeAndReconcileCatalog(staticData, localCandidates);
+            if (staticCatalog.length > 0) {
+              await saveProductsToIndexedDB(staticCatalog);
+              localStorage.setItem(STORAGE_KEY_LAST_SYNC, String(Date.now()));
+              localStorage.setItem(STORAGE_KEY_CATALOG_VERSION, CATALOG_CACHE_VERSION);
+              window.dispatchEvent(new CustomEvent('swadeep_products_updated', { detail: staticCatalog }));
+            }
+          }
+        }
+      } catch (staticErr) {
+        console.warn('Static /products.json fallback note:', staticErr);
+      }
+
+      // 3. Live Firestore Sync Fallback (when on Vercel/static hosting so Admin edits & new items sync across devices)
+      const lastFsSync = Number(localStorage.getItem(STORAGE_KEY_LAST_FIRESTORE_SYNC) || '0');
+      const shouldSyncFirestore =
+        _force ||
+        staticCatalog.length === 0 ||
+        Date.now() - lastFsSync > 3 * 60 * 1000;
+
+      if (shouldSyncFirestore) {
+        try {
+          const snap = await getDocs(collection(db, 'products'));
+          if (!snap.empty) {
+            const baseList =
+              staticCatalog.length > 0
+                ? staticCatalog
+                : existingIdb.length > 0
+                ? existingIdb
+                : existingCached;
+            const baseMap = new Map<string, Product>(baseList.map((p) => [String(p.id), p]));
+            const firestoreProducts: Product[] = [];
+
+            snap.forEach((docSnap) => {
+              const raw = docSnap.data() as any;
+              const docId = docSnap.id;
+              if (!docId || docId === 'gjpphaGqAsJ8G0obkGpn') return;
+              const existingBase = baseMap.get(docId);
+
+              let resolvedImageUrl = raw.imageUrl || '';
+              let resolvedImages = Array.isArray(raw.images) ? raw.images : [];
+
+              // Preserve static /product-images/... URL from staticCatalog if Firestore doc had base64 or empty
+              if (existingBase) {
+                if (
+                  (!resolvedImageUrl || String(resolvedImageUrl).startsWith('data:image/')) &&
+                  existingBase.imageUrl &&
+                  String(existingBase.imageUrl).startsWith('/product-images/')
+                ) {
+                  resolvedImageUrl = existingBase.imageUrl;
+                }
+                if (
+                  (resolvedImages.length === 0 ||
+                    resolvedImages.some((img: any) => String(img || '').startsWith('data:image/'))) &&
+                  Array.isArray(existingBase.images) &&
+                  existingBase.images.length > 0 &&
+                  existingBase.images.every((img: any) => !String(img || '').startsWith('data:image/'))
+                ) {
+                  resolvedImages = existingBase.images;
+                }
+              }
+
+              const mergedItem: Product = {
+                ...(existingBase || {}),
+                ...raw,
+                id: docId,
+                imageUrl: resolvedImageUrl,
+                images: resolvedImages,
+              } as Product;
+
+              firestoreProducts.push(mergedItem);
+              baseMap.delete(docId);
+            });
+
+            // Include any items from staticCatalog that weren't in Firestore yet
+            const combined = [...firestoreProducts, ...Array.from(baseMap.values())];
+            const localCandidates = isAdminDevice
+              ? [...existingIdb, ...existingCached]
+              : [];
+            const cleanFirestoreList = mergeAndReconcileCatalog(combined, localCandidates);
+            if (cleanFirestoreList.length > 0) {
+              await saveProductsToIndexedDB(cleanFirestoreList);
+              localStorage.setItem(STORAGE_KEY_LAST_SYNC, String(Date.now()));
+              localStorage.setItem(STORAGE_KEY_LAST_FIRESTORE_SYNC, String(Date.now()));
+              localStorage.setItem(STORAGE_KEY_CATALOG_VERSION, CATALOG_CACHE_VERSION);
+              window.dispatchEvent(new CustomEvent('swadeep_products_updated', { detail: cleanFirestoreList }));
+              return cleanFirestoreList;
+            }
+          }
+        } catch (fsErr) {
+          console.warn('Firestore catalog fallback note:', fsErr);
+        }
+      }
+
+      if (staticCatalog.length > 0) {
+        return staticCatalog;
+      }
+
+      // 4. If all network sources are unreachable, return local IndexedDB or localStorage
       if (existingIdb.length > 0) {
         return existingIdb;
       }

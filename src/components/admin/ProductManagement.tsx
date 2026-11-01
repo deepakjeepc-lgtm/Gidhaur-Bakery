@@ -783,6 +783,21 @@ function cleanPayloadDeep<T>(val: T): T {
           ],
         }),
       }).catch(() => {});
+
+      try {
+        await setDoc(
+          doc(db, 'products', product.id),
+          {
+            available: nextAvailable,
+            stockQuantity: nextQty,
+            lastStockUpdated: nowIso,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      } catch (err: any) {
+        console.warn('Firestore stock toggle note:', err?.message || err);
+      }
     },
     [products, localProducts]
   );
