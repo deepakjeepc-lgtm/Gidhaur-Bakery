@@ -1262,7 +1262,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           isOpen={quotaModalOpen}
           onClose={() => setQuotaModalOpen(false)}
           orderDetails={pendingWhatsAppData}
-          storePhone={settings?.contactPhone || '+91 98765 43210'}
+          storePhone={settings?.contactPhone || '7488601665'}
           storeAddress={settings?.address || 'Main Market Road, Gidhaur'}
         />
       )}

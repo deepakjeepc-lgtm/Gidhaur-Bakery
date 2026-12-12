@@ -28,8 +28,10 @@ export interface WhatsAppOrderDetails {
  * Defaults to 91 prefix for 10-digit Indian numbers.
  */
 export function formatWhatsAppPhoneNumber(rawPhone: string): string {
-  if (!rawPhone) return '919876543210';
-  const digits = rawPhone.replace(/\D/g, '');
+  const digits = String(rawPhone || '').replace(/\D/g, '');
+  if (!digits || /^0+$/.test(digits) || digits === '9876543210' || digits === '919876543210') {
+    return '917488601665';
+  }
   if (digits.length === 10) {
     return `91${digits}`;
   }

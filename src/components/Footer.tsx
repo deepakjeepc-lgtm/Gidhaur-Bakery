@@ -35,11 +35,11 @@ export const Footer: React.FC<FooterProps> = ({ onGoToAdmin }) => {
 
           {/* Phone Number Link */}
           <a
-            href={`tel:${settings?.contactPhone || '+919876543210'}`}
+            href={`tel:${settings?.contactPhone || '7488601665'}`}
             className="flex items-center gap-1 text-slate-600 hover:text-slate-900 transition-colors"
           >
             <Phone className="w-3 h-3 text-slate-400 shrink-0" />
-            <span>{settings?.contactPhone || '+91 98765 43210'}</span>
+            <span>{settings?.contactPhone || '7488601665'}</span>
           </a>
         </div>
 

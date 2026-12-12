@@ -18,12 +18,28 @@ import {
   CustomerProfileData,
 } from '../components/customerUserHelper';
 
+export const DEFAULT_STORE_PHONE = '7488601665';
+
+export function sanitizeStorePhone(raw?: string): string {
+  const trimmed = String(raw || '').trim();
+  const digits = trimmed.replace(/\D/g, '');
+  if (
+    !digits ||
+    /^0+$/.test(digits) ||
+    digits === '9876543210' ||
+    digits === '919876543210'
+  ) {
+    return DEFAULT_STORE_PHONE;
+  }
+  return trimmed;
+}
+
 export const DEFAULT_SETTINGS: RestaurantSettings = {
   enableOnlinePayment: true,
   upiId: 'gidhaurbakery@upi',
   upiPayeeName: 'Gidhaur Bakery',
   restaurantName: 'Gidhaur Bakery',
-  contactPhone: '+91 98765 43210',
+  contactPhone: DEFAULT_STORE_PHONE,
   address: 'Main Market, Gidhaur',
   openingHours: '08:00 AM - 10:30 PM (Everyday)',
   isStoreOpen: true,
@@ -364,13 +380,17 @@ export function subscribeToRestaurantSettings(callback: (settings: RestaurantSet
 
   getSessionCached<RestaurantSettings>('restaurant_settings', 24 * 60 * 60 * 1000).then((cached) => {
     if (cached) {
-      callback(cached);
+      callback({ ...cached, contactPhone: sanitizeStorePhone(cached.contactPhone) });
       return;
     }
     guardedGetDoc(doc(db, 'settings', 'restaurant'), 'staffService.restaurantSettings')
       .then((snapshot) => {
         if (snapshot.exists()) {
-          const data = snapshot.data() as RestaurantSettings;
+          const rawData = snapshot.data() as RestaurantSettings;
+          const data: RestaurantSettings = {
+            ...rawData,
+            contactPhone: sanitizeStorePhone(rawData.contactPhone),
+          };
           localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(data));
           setSessionCached('restaurant_settings', data);
           callback(data);
@@ -389,7 +409,14 @@ export function subscribeToRestaurantSettings(callback: (settings: RestaurantSet
 export function getLocalRestaurantSettings(): RestaurantSettings {
   try {
     const data = localStorage.getItem(STORAGE_KEYS.SETTINGS);
-    return data ? JSON.parse(data) : DEFAULT_SETTINGS;
+    if (data) {
+      const parsed = JSON.parse(data) as RestaurantSettings;
+      return {
+        ...parsed,
+        contactPhone: sanitizeStorePhone(parsed.contactPhone),
+      };
+    }
+    return DEFAULT_SETTINGS;
   } catch {
     return DEFAULT_SETTINGS;
   }

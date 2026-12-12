@@ -50,10 +50,10 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = React.memo(({
     triggerHaptic('medium');
     const rawNumber = settings?.contactPhone || '';
     const cleanNumber = rawNumber.replace(/[^\d+]/g, '');
-    if (cleanNumber) {
+    if (cleanNumber && !/^0+$/.test(cleanNumber)) {
       window.location.href = `tel:${cleanNumber}`;
     } else {
-      window.location.href = 'tel:+919876543210';
+      window.location.href = 'tel:+917488601665';
     }
   };
 

@@ -13,11 +13,12 @@ import {
   Eye,
   EyeOff,
   Send,
-  Loader2
+  Loader2,
+  Phone
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { RestaurantSettings, WebsiteBrandingSettings } from '../../types';
-import { saveRestaurantSettings } from '../../services/staffService';
+import { saveRestaurantSettings, sanitizeStorePhone } from '../../services/staffService';
 import { uploadOptimizedImages, deleteStorageImage } from '../../services/storageService';
 import { applyWebsiteBrandingToDocument } from '../../utils/branding';
 import {
@@ -116,7 +117,7 @@ export const PaymentSettings = React.memo<PaymentSettingsProps>(({ settings, onU
   );
   const [categoryActiveColor] = useState(settings.categoryActiveColor || '#0f172a');
   const [categoryInactiveColor] = useState(settings.categoryInactiveColor || '#64748b');
-  const [contactPhone] = useState(settings.contactPhone || '+91 98765 43210');
+  const [contactPhone, setContactPhone] = useState(() => sanitizeStorePhone(settings.contactPhone));
   const [address] = useState(settings.address || 'Main Road, Gidhaur');
   const [openingHours] = useState(settings.openingHours || '08:00 AM - 10:30 PM (Everyday)');
   const [isStoreOpen, setIsStoreOpen] = useState<boolean>(settings.isStoreOpen !== false);
@@ -414,7 +415,7 @@ export const PaymentSettings = React.memo<PaymentSettingsProps>(({ settings, onU
         homeCardShape,
         categoryActiveColor: categoryActiveColor.trim() || '#0f172a',
         categoryInactiveColor: categoryInactiveColor.trim() || '#64748b',
-        contactPhone: contactPhone.trim(),
+        contactPhone: sanitizeStorePhone(contactPhone),
         address: address.trim(),
         openingHours: openingHours.trim(),
         isStoreOpen,
@@ -607,6 +608,41 @@ export const PaymentSettings = React.memo<PaymentSettingsProps>(({ settings, onU
               }`}
             />
           </button>
+        </div>
+
+        {/* Store Contact & Fallback WhatsApp Number Card */}
+        <div className="bg-[#FFFFFF] backdrop-blur-none rounded-[16px] border border-[#E5E5EA] shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-[9px] bg-[#34C759]/12 border border-[#34C759]/25 flex items-center justify-center shrink-0">
+              <Phone className="w-4 h-4 text-[#248A3D]" />
+            </div>
+            <div>
+              <div className="text-[14px] font-bold text-[#1D1D1F]">
+                Fallback WhatsApp &amp; Helpline Number
+              </div>
+              <div className="text-[12px] font-medium text-[#636366]">
+                Used for WhatsApp fallback orders, customer support &amp; footer helpline
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 w-full sm:w-auto">
+            <input
+              type="tel"
+              value={contactPhone}
+              onChange={(e) => setContactPhone(e.target.value)}
+              placeholder="7488601665"
+              className="flex-1 sm:w-44 px-3 py-1.5 bg-[#F9F9FB] border border-[#E5E5EA] focus:border-[#007AFF] focus:bg-[#FFFFFF] rounded-[8px] text-[13px] font-bold text-[#1D1D1F] outline-none transition-colors"
+            />
+            <button
+              type="button"
+              onClick={() => handleSave()}
+              disabled={isSaving}
+              className="px-3.5 py-1.5 bg-[#007AFF] hover:bg-[#0066D6] text-white text-[13px] font-semibold rounded-[8px] cursor-pointer transition-colors disabled:opacity-50 shrink-0"
+            >
+              Save
+            </button>
+          </div>
         </div>
 
         {/* Navbar Brand Logo */}
@@ -1328,13 +1364,34 @@ export const PaymentSettings = React.memo<PaymentSettingsProps>(({ settings, onU
             </button>
           </div>
 
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1">
-            <span className="text-[13px] font-medium text-[#636366]">
-              Fallback WhatsApp:{' '}
-              <strong className="font-bold text-[#1D1D1F]">
-                {contactPhone || '+91 98765 43210'}
-              </strong>
-            </span>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <label
+                htmlFor="fallback-whatsapp-input"
+                className="text-[13px] font-medium text-[#636366] whitespace-nowrap"
+              >
+                Fallback WhatsApp:
+              </label>
+              <input
+                id="fallback-whatsapp-input"
+                type="tel"
+                value={contactPhone}
+                onChange={(e) => setContactPhone(e.target.value)}
+                placeholder="7488601665"
+                className="w-40 px-2.5 py-1.5 bg-[#F9F9FB] border border-[#E5E5EA] focus:border-[#007AFF] focus:bg-[#FFFFFF] rounded-[8px] text-[13px] font-bold text-[#1D1D1F] outline-none transition-colors"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic('selection');
+                  handleSave();
+                }}
+                disabled={isSaving}
+                className="px-3 py-1.5 rounded-[8px] bg-[#007AFF] hover:bg-[#0066D6] text-white text-[13px] font-semibold cursor-pointer transition-colors disabled:opacity-50"
+              >
+                {isSaving ? 'Saving...' : 'Save'}
+              </button>
+            </div>
             <button
               type="button"
               onClick={() => {
@@ -1345,7 +1402,7 @@ export const PaymentSettings = React.memo<PaymentSettingsProps>(({ settings, onU
                 setQuotaResetToast('✓ Daily quota status reset to normal.');
                 setTimeout(() => setQuotaResetToast(null), 3000);
               }}
-              className="px-3.5 py-1.5 rounded-[8px] border border-[#E5E5EA] bg-[#F2F2F7] hover:bg-[#E5E5EA] text-[#1D1D1F] text-[13px] font-semibold tracking-[-0.01em] cursor-pointer transition-colors"
+              className="px-3.5 py-1.5 rounded-[8px] border border-[#E5E5EA] bg-[#F2F2F7] hover:bg-[#E5E5EA] text-[#1D1D1F] text-[13px] font-semibold tracking-[-0.01em] cursor-pointer transition-colors shrink-0"
             >
               Reset Quota Status
             </button>

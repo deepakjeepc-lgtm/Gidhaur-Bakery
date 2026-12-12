@@ -15,7 +15,7 @@ export const QuotaExhaustedModal: React.FC<QuotaExhaustedModalProps> = ({
   isOpen,
   onClose,
   orderDetails,
-  storePhone = '+91 98765 43210',
+  storePhone = '7488601665',
   storeAddress = 'Main Market Road, Gidhaur',
 }) => {
   if (!isOpen) return null;
