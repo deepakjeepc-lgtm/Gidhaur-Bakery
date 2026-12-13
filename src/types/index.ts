@@ -343,6 +343,7 @@ export interface RestaurantSettings extends WebsiteBrandingSettings {
     notifyCancellationAccepted?: boolean;
     notifyCancellationDeclined?: boolean;
   };
+  whatsappFallbackEnabled?: boolean;
   rewardRules?: RewardRulesConfig;
 }
 

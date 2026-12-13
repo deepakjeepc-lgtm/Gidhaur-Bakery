@@ -83,6 +83,7 @@ export const DEFAULT_SETTINGS: RestaurantSettings = {
     notifyCancellationAccepted: true,
     notifyCancellationDeclined: true,
   },
+  whatsappFallbackEnabled: false,
   rewardRules: {
     enabled: true,
     cashbackPercent: 5,
@@ -369,7 +370,74 @@ export function applyServerStaffSnapshot(_serverStaff: any): void {
   // No-op: Staff roles are managed exclusively via Registered Users in the User tab
 }
 
-// Settings (UPI ID etc) with 24-hour session cache
+function persistNormalizedSettingsLocally(rawData: Partial<RestaurantSettings>): RestaurantSettings {
+  const prev = getLocalRestaurantSettings();
+  const merged: RestaurantSettings = {
+    ...DEFAULT_SETTINGS,
+    ...prev,
+    ...rawData,
+    contactPhone: sanitizeStorePhone(rawData.contactPhone ?? prev.contactPhone),
+  };
+  try {
+    localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(merged));
+    if (typeof rawData.whatsappFallbackEnabled === 'boolean') {
+      if (rawData.whatsappFallbackEnabled) {
+        localStorage.setItem('swadeep_quota_test_mode', 'true');
+      } else {
+        localStorage.removeItem('swadeep_quota_test_mode');
+      }
+      window.dispatchEvent(
+        new CustomEvent('swadeep_quota_status_changed', {
+          detail: { testMode: rawData.whatsappFallbackEnabled },
+        })
+      );
+    }
+  } catch {}
+  return merged;
+}
+
+export function applyServerRestaurantSettings(incoming: Partial<RestaurantSettings>): RestaurantSettings | null {
+  if (!incoming || typeof incoming !== 'object' || Object.keys(incoming).length === 0) {
+    return null;
+  }
+  const merged = persistNormalizedSettingsLocally(incoming);
+  setSessionCached('restaurant_settings', merged);
+  try {
+    window.dispatchEvent(new CustomEvent('swadeep_settings_updated'));
+  } catch {}
+  return merged;
+}
+
+export async function refreshRestaurantSettingsLive(): Promise<RestaurantSettings> {
+  let latest: RestaurantSettings = getLocalRestaurantSettings();
+
+  // 1. Check Express server /api/settings first (instant, 0 Firestore reads when available)
+  try {
+    const res = await fetch('/api/settings', { cache: 'no-store' });
+    const ct = res.headers.get('content-type') || '';
+    if (res.ok && ct.includes('application/json')) {
+      const serverData = await res.json();
+      if (serverData && typeof serverData === 'object' && Object.keys(serverData).length > 0) {
+        const applied = applyServerRestaurantSettings(serverData);
+        if (applied) latest = applied;
+      }
+    }
+  } catch {}
+
+  // 2. Also check Firestore settings/restaurant (authoritative for Vercel & multi-device sync)
+  try {
+    const snapshot = await guardedGetDoc(doc(db, 'settings', 'restaurant'), 'staffService.refreshSettingsLive');
+    if (snapshot.exists()) {
+      const fsData = snapshot.data() as Partial<RestaurantSettings>;
+      const applied = applyServerRestaurantSettings(fsData);
+      if (applied) latest = applied;
+    }
+  } catch {}
+
+  return latest;
+}
+
+// Settings (UPI ID, Fallback WhatsApp, etc.) with fast 30s cache + live /api/settings & Firestore sync
 export function subscribeToRestaurantSettings(callback: (settings: RestaurantSettings) => void): () => void {
   callback(getLocalRestaurantSettings());
 
@@ -378,7 +446,24 @@ export function subscribeToRestaurantSettings(callback: (settings: RestaurantSet
   };
   window.addEventListener('swadeep_settings_updated', handleUpdate);
 
-  getSessionCached<RestaurantSettings>('restaurant_settings', 24 * 60 * 60 * 1000).then((cached) => {
+  // Instant /api/settings check (0 Firestore reads when Express server is running)
+  if (typeof fetch !== 'undefined') {
+    fetch('/api/settings', { cache: 'no-store' })
+      .then((res) => {
+        const ct = res.headers.get('content-type') || '';
+        return res.ok && ct.includes('application/json') ? res.json() : null;
+      })
+      .then((serverData) => {
+        if (serverData && typeof serverData === 'object' && Object.keys(serverData).length > 0) {
+          const applied = applyServerRestaurantSettings(serverData);
+          if (applied) callback(applied);
+        }
+      })
+      .catch(() => {});
+  }
+
+  // Short 30-second cache for Firestore settings/restaurant so Admin toggle changes reach all devices rapidly
+  getSessionCached<RestaurantSettings>('restaurant_settings', 30 * 1000).then((cached) => {
     if (cached) {
       callback({ ...cached, contactPhone: sanitizeStorePhone(cached.contactPhone) });
       return;
@@ -387,11 +472,7 @@ export function subscribeToRestaurantSettings(callback: (settings: RestaurantSet
       .then((snapshot) => {
         if (snapshot.exists()) {
           const rawData = snapshot.data() as RestaurantSettings;
-          const data: RestaurantSettings = {
-            ...rawData,
-            contactPhone: sanitizeStorePhone(rawData.contactPhone),
-          };
-          localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(data));
+          const data = persistNormalizedSettingsLocally(rawData);
           setSessionCached('restaurant_settings', data);
           callback(data);
         }
@@ -412,6 +493,7 @@ export function getLocalRestaurantSettings(): RestaurantSettings {
     if (data) {
       const parsed = JSON.parse(data) as RestaurantSettings;
       return {
+        ...DEFAULT_SETTINGS,
         ...parsed,
         contactPhone: sanitizeStorePhone(parsed.contactPhone),
       };

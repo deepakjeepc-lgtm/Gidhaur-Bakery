@@ -39,6 +39,7 @@ import { lockBodyScroll, unlockBodyScroll } from '../utils/scrollLock';
 import { recordCustomerEmail, sendOrderStatusEmail } from '../services/customerEmailService';
 import { QuotaExhaustedModal } from './QuotaExhaustedModal';
 import { isQuotaExhausted, markQuotaExhausted, isFirestoreQuotaError } from '../services/quotaService';
+import { refreshRestaurantSettingsLive, sanitizeStorePhone } from '../services/staffService';
 import { WhatsAppOrderDetails } from '../utils/whatsappOrder';
 import { saveCustomerOwnOrder } from '../services/orderArchiveService';
 import { registerCustomerOrderForNotifications } from '../services/customerNotificationService';
@@ -125,8 +126,14 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   // Auto-fill saved customer profile from this device (Name, Phone, Address, Email ONLY).
   // Cooking/delivery notes box must ALWAYS start fresh & empty for every order!
   useEffect(() => {
+    if (!isOpen) {
+      setQuotaModalOpen(false);
+      return;
+    }
     if (isOpen) {
       triggerHaptic('medium');
+      // Refresh live settings (including WhatsApp fallback toggle & contact phone) so all devices stay in sync
+      refreshRestaurantSettingsLive().catch(() => {});
       // Reset payment method selection to null every time modal opens
       setPaymentMethod(null);
       setPaymentErrorGlow(false);
@@ -308,49 +315,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       return;
     }
 
-    // Rule 6: Client-side 5 orders per 10 minutes per device anti-spam check
-    const rateCheck = checkClientOrderRateLimit();
-    if (!rateCheck.allowed) {
-      triggerHaptic('error');
-      setServerError(
-        `Security limit reached: Maximum 5 orders allowed within 10 minutes on this device. Please try again in ${rateCheck.waitMinutes} min.`
-      );
-      return;
-    }
-
-    triggerHaptic('heavy');
-    setIsSubmitting(true);
-    setServerError(null);
-
-    // Generate 5-digit random order ID as requested
-    let generatedOrderId = String(Math.floor(10000 + Math.random() * 90000));
-    try {
-      generatedOrderId = await generateDailyOrderId();
-    } catch {
-      generatedOrderId = String(Math.floor(10000 + Math.random() * 90000));
-    }
     const cleanPhone = phone.trim().replace(/\D/g, '').slice(0, 10);
     const cleanName = customerName.trim().slice(0, 80);
     const cleanAddress = address.trim().slice(0, 300);
     const cleanEmail = customerEmail.trim().slice(0, 120);
     const cleanNotes = notes.trim().slice(0, 250);
-
-    // Auto-save ONLY permanent identity details (Name, Phone, Address, Email) for future checkout.
-    // Cooking/delivery note is per-order only and is excluded so the note box stays completely fresh and empty.
-    try {
-      localStorage.setItem(
-        'swadeep_customer_profile',
-        JSON.stringify({
-          customerName: cleanName,
-          phone: cleanPhone,
-          address: cleanAddress,
-          customerEmail: cleanEmail,
-          lastUpdated: new Date().toISOString(),
-        })
-      );
-    } catch (e) {
-      console.warn('LocalStorage profile save error:', e);
-    }
 
     const orderItems = items.map((cartItem) => {
       const basePrice = cartItem.selectedVariant ? cartItem.selectedVariant.price : cartItem.product.price;
@@ -404,12 +373,52 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       paymentMethod: chosenPaymentMethod,
     };
 
-    // If Firestore daily limit is exhausted, divert immediately to WhatsApp direct checkout
-    if (isQuotaExhausted()) {
+    // If Admin WhatsApp fallback toggle is ON or Firestore daily limit is exhausted,
+    // divert immediately to the WhatsApp direct checkout popup before touching rate limits or Firestore.
+    if (Boolean(settings?.whatsappFallbackEnabled) || isQuotaExhausted()) {
       setIsSubmitting(false);
       setPendingWhatsAppData(whatsAppData);
       setQuotaModalOpen(true);
       return;
+    }
+
+    // Rule 6: Client-side 5 orders per 10 minutes per device anti-spam check
+    const rateCheck = checkClientOrderRateLimit();
+    if (!rateCheck.allowed) {
+      triggerHaptic('error');
+      setServerError(
+        `Security limit reached: Maximum 5 orders allowed within 10 minutes on this device. Please try again in ${rateCheck.waitMinutes} min.`
+      );
+      return;
+    }
+
+    triggerHaptic('heavy');
+    setIsSubmitting(true);
+    setServerError(null);
+
+    // Generate 5-digit random order ID as requested
+    let generatedOrderId = String(Math.floor(10000 + Math.random() * 90000));
+    try {
+      generatedOrderId = await generateDailyOrderId();
+    } catch {
+      generatedOrderId = String(Math.floor(10000 + Math.random() * 90000));
+    }
+
+    // Auto-save ONLY permanent identity details (Name, Phone, Address, Email) for future checkout.
+    // Cooking/delivery note is per-order only and is excluded so the note box stays completely fresh and empty.
+    try {
+      localStorage.setItem(
+        'swadeep_customer_profile',
+        JSON.stringify({
+          customerName: cleanName,
+          phone: cleanPhone,
+          address: cleanAddress,
+          customerEmail: cleanEmail,
+          lastUpdated: new Date().toISOString(),
+        })
+      );
+    } catch (e) {
+      console.warn('LocalStorage profile save error:', e);
     }
 
     const orderPayload = {
@@ -1262,7 +1271,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           isOpen={quotaModalOpen}
           onClose={() => setQuotaModalOpen(false)}
           orderDetails={pendingWhatsAppData}
-          storePhone={settings?.contactPhone || '7488601665'}
+          storePhone={sanitizeStorePhone(settings?.contactPhone)}
           storeAddress={settings?.address || 'Main Market Road, Gidhaur'}
         />
       )}

@@ -75,18 +75,24 @@ export const PaymentSettings = React.memo<PaymentSettingsProps>(({ settings, onU
     text: string;
   } | null>(null);
 
-  const [quotaTestActive, setQuotaTestActive] = useState<boolean>(isQuotaTestMode());
-  const [quotaExhaustedActive, setQuotaExhaustedActive] = useState<boolean>(isQuotaExhausted());
+  const [quotaTestActive, setQuotaTestActive] = useState<boolean>(
+    () => Boolean(settings.whatsappFallbackEnabled) || isQuotaTestMode()
+  );
+  const [quotaExhaustedActive, setQuotaExhaustedActive] = useState<boolean>(
+    () => Boolean(settings.whatsappFallbackEnabled) || isQuotaExhausted()
+  );
   const [quotaResetToast, setQuotaResetToast] = useState<string | null>(null);
 
   useEffect(() => {
-    const handleQuotaChange = () => {
-      setQuotaTestActive(isQuotaTestMode());
-      setQuotaExhaustedActive(isQuotaExhausted());
+    const syncQuotaFlags = () => {
+      const active = Boolean(settings.whatsappFallbackEnabled) || isQuotaTestMode();
+      setQuotaTestActive(active);
+      setQuotaExhaustedActive(active || isQuotaExhausted());
     };
-    window.addEventListener('swadeep_quota_status_changed', handleQuotaChange);
-    return () => window.removeEventListener('swadeep_quota_status_changed', handleQuotaChange);
-  }, []);
+    syncQuotaFlags();
+    window.addEventListener('swadeep_quota_status_changed', syncQuotaFlags);
+    return () => window.removeEventListener('swadeep_quota_status_changed', syncQuotaFlags);
+  }, [settings.whatsappFallbackEnabled]);
 
   const [branding, setBranding] = useState<WebsiteBrandingSettings>({
     websiteTitle: settings.websiteTitle || 'Gidhaur Bakery',
@@ -434,6 +440,7 @@ export const PaymentSettings = React.memo<PaymentSettingsProps>(({ settings, onU
         senderEmailPassword: senderEmailPassword.trim() ? '••••••••' : '',
         senderName: senderName.trim() || restaurantName.trim() || 'Gidhaur Bakery',
         emailEventToggles,
+        whatsappFallbackEnabled: quotaTestActive,
       };
 
       const serverSettingsPayload: RestaurantSettings = {
@@ -1345,12 +1352,33 @@ export const PaymentSettings = React.memo<PaymentSettingsProps>(({ settings, onU
               type="button"
               role="switch"
               aria-checked={quotaTestActive}
-              onClick={() => {
+              onClick={async () => {
                 triggerHaptic('selection');
                 const nextVal = !quotaTestActive;
                 setQuotaTestMode(nextVal);
                 setQuotaTestActive(nextVal);
-                setQuotaExhaustedActive(isQuotaExhausted());
+                setQuotaExhaustedActive(nextVal || isQuotaExhausted());
+
+                const nextSettings: RestaurantSettings = {
+                  ...settings,
+                  contactPhone: sanitizeStorePhone(contactPhone),
+                  whatsappFallbackEnabled: nextVal,
+                };
+                onUpdate(nextSettings);
+                await saveRestaurantSettings(nextSettings);
+                try {
+                  fetch('/api/settings', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(nextSettings),
+                  }).catch(() => {});
+                } catch {}
+                setQuotaResetToast(
+                  nextVal
+                    ? '✓ WhatsApp Fallback enabled for all customers.'
+                    : '✓ WhatsApp Fallback disabled. Normal checkout restored.'
+                );
+                setTimeout(() => setQuotaResetToast(null), 3000);
               }}
               className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors focus:outline-none ${
                 quotaTestActive ? 'bg-[#34C759]' : 'bg-[#E5E5EA]'
@@ -1394,11 +1422,25 @@ export const PaymentSettings = React.memo<PaymentSettingsProps>(({ settings, onU
             </div>
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
                 triggerHaptic('selection');
                 resetQuotaStatus();
                 setQuotaTestActive(false);
                 setQuotaExhaustedActive(false);
+                const nextSettings: RestaurantSettings = {
+                  ...settings,
+                  contactPhone: sanitizeStorePhone(contactPhone),
+                  whatsappFallbackEnabled: false,
+                };
+                onUpdate(nextSettings);
+                await saveRestaurantSettings(nextSettings);
+                try {
+                  fetch('/api/settings', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(nextSettings),
+                  }).catch(() => {});
+                } catch {}
                 setQuotaResetToast('✓ Daily quota status reset to normal.');
                 setTimeout(() => setQuotaResetToast(null), 3000);
               }}

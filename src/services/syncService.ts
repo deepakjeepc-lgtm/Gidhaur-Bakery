@@ -1,7 +1,7 @@
 import { BannerSettings, Order, Product } from '../types';
 import { applyServerBannerSettings } from './bannerService';
 import { mergeAndReconcileCatalog, saveProductsToIndexedDB } from './productService';
-import { applyServerStaffSnapshot } from './staffService';
+import { applyServerStaffSnapshot, applyServerRestaurantSettings } from './staffService';
 
 type SyncEventHandlers = {
   onBannerSettings?: (settings: BannerSettings) => void;
@@ -52,7 +52,8 @@ export function initLiveSync(): () => void {
           if (Array.isArray(data.orders)) {
             subscribers.forEach((s) => s.onOrdersUpdate?.(data.orders));
           }
-          if (data.settings) {
+          if (data.settings && typeof data.settings === 'object' && Object.keys(data.settings).length > 0) {
+            applyServerRestaurantSettings(data.settings);
             subscribers.forEach((s) => s.onSettingsUpdate?.(data.settings));
           }
           if (data.staff) {
@@ -119,6 +120,9 @@ export function initLiveSync(): () => void {
       eventSource.addEventListener('settings_update', (e: MessageEvent) => {
         try {
           const settings = JSON.parse(e.data);
+          if (settings && typeof settings === 'object' && Object.keys(settings).length > 0) {
+            applyServerRestaurantSettings(settings);
+          }
           subscribers.forEach((s) => s.onSettingsUpdate?.(settings));
         } catch (err) {
           console.warn('Error parsing settings_update sync event:', err);

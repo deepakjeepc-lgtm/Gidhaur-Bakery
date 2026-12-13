@@ -11,19 +11,37 @@ function getTodayString(): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 
+function isGlobalWhatsAppFallbackEnabled(): boolean {
+  try {
+    const raw = localStorage.getItem('swadeep_restaurant_settings');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.whatsappFallbackEnabled === true) {
+        return true;
+      }
+    }
+  } catch {}
+  return false;
+}
+
 /**
  * Checks whether the daily Firestore quota is exhausted.
- * Returns true if test simulation is active OR if an actual quota error occurred today.
+ * Returns true if global WhatsApp fallback is enabled, test simulation is active, OR if an actual quota error occurred today.
  */
 export function isQuotaExhausted(): boolean {
   try {
-    // 1. Check if admin simulation toggle is on
+    // 1. Check global Admin setting synced via Firestore / server
+    if (isGlobalWhatsAppFallbackEnabled()) {
+      return true;
+    }
+
+    // 2. Check if local admin simulation toggle is on
     const testMode = localStorage.getItem(STORAGE_KEY_TEST_MODE);
     if (testMode === 'true') {
       return true;
     }
 
-    // 2. Check if quota exhausted date matches today
+    // 3. Check if quota exhausted date matches today
     const exhaustedDate = localStorage.getItem(STORAGE_KEY_EXHAUSTED_DATE);
     if (exhaustedDate && exhaustedDate === getTodayString()) {
       return true;
@@ -35,11 +53,11 @@ export function isQuotaExhausted(): boolean {
 }
 
 /**
- * Checks if the quota simulation mode is specifically active via Admin toggle.
+ * Checks if the quota simulation / WhatsApp fallback mode is active via Admin toggle.
  */
 export function isQuotaTestMode(): boolean {
   try {
-    return localStorage.getItem(STORAGE_KEY_TEST_MODE) === 'true';
+    return isGlobalWhatsAppFallbackEnabled() || localStorage.getItem(STORAGE_KEY_TEST_MODE) === 'true';
   } catch {
     return false;
   }
