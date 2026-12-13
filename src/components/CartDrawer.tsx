@@ -27,6 +27,10 @@ import {
   fetchCustomerProfile
 } from './customerUserHelper';
 import { GBCoin } from './GBCoin';
+import { QuotaExhaustedModal } from './QuotaExhaustedModal';
+import { isQuotaExhausted } from '../services/quotaService';
+import { refreshRestaurantSettingsLive, sanitizeStorePhone } from '../services/staffService';
+import { WhatsAppOrderDetails } from '../utils/whatsappOrder';
 
 interface CartDrawerProps {
   onProceedToCheckout?: () => void;
@@ -300,6 +304,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ onProceedToCheckout, onC
   const freeDeliveryKm = settings?.freeDeliveryRadiusKm ?? 5;
 
   const [itemPendingRemoval, setItemPendingRemoval] = useState<CartItem | null>(null);
+  const [quotaModalOpen, setQuotaModalOpen] = useState(false);
+  const [pendingWhatsAppData, setPendingWhatsAppData] = useState<WhatsAppOrderDetails | null>(null);
 
   // Loyalty & Reward Coins State (Apple Wallet Experience matching Order Confirmation)
   const [loggedInProfile, setLoggedInProfile] = useState<CustomerProfileData | null>(() =>
@@ -307,7 +313,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ onProceedToCheckout, onC
   );
 
   useEffect(() => {
-    if (!isCartOpen) return;
+    if (!isCartOpen) {
+      setQuotaModalOpen(false);
+      return;
+    }
+    refreshRestaurantSettingsLive().catch(() => {});
     const currentUser = auth.currentUser;
     if (currentUser) {
       const cachedProf = getCachedCustomerProfile();
@@ -355,7 +365,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ onProceedToCheckout, onC
     if (!isCartOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (itemPendingRemoval) {
+        if (quotaModalOpen) {
+          setQuotaModalOpen(false);
+        } else if (itemPendingRemoval) {
           setItemPendingRemoval(null);
         } else {
           handleClose();
@@ -364,7 +376,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ onProceedToCheckout, onC
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isCartOpen, itemPendingRemoval]);
+  }, [isCartOpen, itemPendingRemoval, quotaModalOpen]);
 
   const handleClose = useCallback(() => {
     triggerHaptic('light');
@@ -428,14 +440,93 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ onProceedToCheckout, onC
     headerSwipeRef.current = null;
   };
 
-  const handleCheckoutClick = useCallback(() => {
-    triggerHaptic('medium');
+  const buildCartWhatsAppOrderDetails = useCallback((): WhatsAppOrderDetails => {
+    let customerName = '';
+    let phone = '';
+    let address = '';
+
+    if (loggedInProfile) {
+      const defAddr = Array.isArray(loggedInProfile.savedAddresses)
+        ? loggedInProfile.savedAddresses.find((a: any) => a.isDefault) || loggedInProfile.savedAddresses[0]
+        : null;
+      if (defAddr) {
+        customerName = defAddr.customerName || '';
+        phone = (defAddr.phone || '').replace(/\D/g, '').slice(-10);
+        address = defAddr.address || '';
+      } else {
+        customerName = loggedInProfile.NAME || '';
+        phone = (loggedInProfile.PHONE || '').replace(/\D/g, '').slice(-10);
+        address = loggedInProfile['NEWEST ADDRESS'] || '';
+      }
+    }
+
+    if (!customerName || !phone || !address) {
+      try {
+        const savedProfileStr = localStorage.getItem('swadeep_customer_profile');
+        if (savedProfileStr) {
+          const profile = JSON.parse(savedProfileStr);
+          if (!customerName && profile.customerName) customerName = String(profile.customerName);
+          if (!phone && profile.phone) phone = String(profile.phone).replace(/\D/g, '').slice(-10);
+          if (!address && profile.address) address = String(profile.address);
+        }
+      } catch {}
+    }
+
+    const mappedItems = items.map((cartItem) => {
+      const basePrice = cartItem.selectedVariant ? cartItem.selectedVariant.price : cartItem.product.price;
+      const extrasTotal =
+        cartItem.selectedExtras && cartItem.selectedExtras.length > 0
+          ? cartItem.selectedExtras.reduce((sum, e) => sum + (Number(e.price) || 0), 0)
+          : 0;
+      const unitPrice = basePrice + extrasTotal;
+
+      return {
+        name: cartItem.product.name,
+        selectedSize: cartItem.selectedVariant?.name,
+        selectedExtras:
+          cartItem.selectedExtras && cartItem.selectedExtras.length > 0
+            ? cartItem.selectedExtras
+            : undefined,
+        quantity: cartItem.quantity,
+        price: unitPrice,
+      };
+    });
+
+    return {
+      restaurantName: settings?.restaurantName || 'Gidhaur Bakery',
+      customerName: customerName.trim(),
+      phone: phone.trim(),
+      address: address.trim(),
+      items: mappedItems,
+      subtotal: totalAmount,
+      totalAmount,
+      paymentMethod: 'cod',
+    };
+  }, [items, loggedInProfile, settings?.restaurantName, totalAmount]);
+
+  const proceedToStandardCheckout = useCallback(() => {
     if (onProceedToCheckout) {
       onProceedToCheckout();
     } else if (onCheckout) {
       onCheckout();
     }
   }, [onProceedToCheckout, onCheckout]);
+
+  const handleCheckoutClick = useCallback(() => {
+    triggerHaptic('medium');
+    const fallbackActive = Boolean(settings?.whatsappFallbackEnabled) || isQuotaExhausted();
+    if (fallbackActive && items.length > 0) {
+      setPendingWhatsAppData(buildCartWhatsAppOrderDetails());
+      setQuotaModalOpen(true);
+      return;
+    }
+    proceedToStandardCheckout();
+  }, [
+    settings?.whatsappFallbackEnabled,
+    items.length,
+    buildCartWhatsAppOrderDetails,
+    proceedToStandardCheckout,
+  ]);
 
   const handleIncrease = useCallback(
     (item: CartItem) => {
@@ -763,6 +854,21 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ onProceedToCheckout, onC
             </div>
           </div>
         </div>
+      )}
+
+      {/* WhatsApp Fallback Modal when Daily Limit / WhatsApp Fallback toggle is active */}
+      {quotaModalOpen && pendingWhatsAppData && (
+        <QuotaExhaustedModal
+          isOpen={quotaModalOpen}
+          onClose={() => setQuotaModalOpen(false)}
+          orderDetails={pendingWhatsAppData}
+          storePhone={sanitizeStorePhone(settings?.contactPhone)}
+          storeAddress={settings?.address || 'Main Market Road, Gidhaur'}
+          onEditDetails={() => {
+            setQuotaModalOpen(false);
+            proceedToStandardCheckout();
+          }}
+        />
       )}
     </div>
   );

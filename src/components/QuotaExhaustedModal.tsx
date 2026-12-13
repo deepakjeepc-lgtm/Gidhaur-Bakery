@@ -9,6 +9,7 @@ interface QuotaExhaustedModalProps {
   orderDetails: WhatsAppOrderDetails;
   storePhone?: string;
   storeAddress?: string;
+  onEditDetails?: () => void;
 }
 
 export const QuotaExhaustedModal: React.FC<QuotaExhaustedModalProps> = ({
@@ -17,6 +18,7 @@ export const QuotaExhaustedModal: React.FC<QuotaExhaustedModalProps> = ({
   orderDetails,
   storePhone = '7488601665',
   storeAddress = 'Main Market Road, Gidhaur',
+  onEditDetails,
 }) => {
   if (!isOpen) return null;
 
@@ -110,26 +112,43 @@ export const QuotaExhaustedModal: React.FC<QuotaExhaustedModalProps> = ({
         </div>
 
         {/* Footer Actions */}
-        <div className="p-4 sm:p-5 bg-slate-50/90 border-t border-slate-100 flex flex-col sm:flex-row gap-3">
-          {/* Main WhatsApp Checkout Button - Tall & Squary */}
-          <button
-            onClick={handleWhatsAppCheckout}
-            className="w-full sm:flex-1 min-h-[52px] sm:min-h-[54px] py-3.5 px-5 rounded-xl bg-[#25D366] hover:bg-[#20ba59] active:bg-[#1caa4f] text-white font-heading font-bold text-sm sm:text-base flex items-center justify-center gap-2.5 border border-[#1eb855] shadow-sm active:scale-[0.99] transition-all cursor-pointer"
-          >
-            <MessageSquare className="w-5 h-5 fill-white stroke-none shrink-0" />
-            <span>Checkout through WhatsApp</span>
-          </button>
+        <div className="p-4 sm:p-5 bg-slate-50/90 border-t border-slate-100 space-y-2.5">
+          <div className="flex flex-col sm:flex-row gap-3">
+            {/* Main WhatsApp Checkout Button - Tall & Squary */}
+            <button
+              type="button"
+              onClick={handleWhatsAppCheckout}
+              className="w-full sm:flex-1 min-h-[52px] sm:min-h-[54px] py-3.5 px-5 rounded-xl bg-[#25D366] hover:bg-[#20ba59] active:bg-[#1caa4f] text-white font-heading font-bold text-sm sm:text-base flex items-center justify-center gap-2.5 border border-[#1eb855] shadow-sm active:scale-[0.99] transition-all cursor-pointer"
+            >
+              <MessageSquare className="w-5 h-5 fill-white stroke-none shrink-0" />
+              <span>Checkout through WhatsApp</span>
+            </button>
 
-          {/* Cancel Button - Matching squary rounded-xl styling */}
-          <button
-            onClick={() => {
-              triggerHaptic('selection');
-              onClose();
-            }}
-            className="w-full sm:w-auto min-h-[48px] sm:min-h-[54px] py-3 px-6 rounded-xl bg-white hover:bg-slate-100 active:bg-slate-200 text-slate-700 border border-slate-300 font-bold text-sm sm:text-base transition-colors cursor-pointer shrink-0"
-          >
-            Cancel
-          </button>
+            {/* Cancel Button - Matching squary rounded-xl styling */}
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic('selection');
+                onClose();
+              }}
+              className="w-full sm:w-auto min-h-[48px] sm:min-h-[54px] py-3 px-6 rounded-xl bg-white hover:bg-slate-100 active:bg-slate-200 text-slate-700 border border-slate-300 font-bold text-sm sm:text-base transition-colors cursor-pointer shrink-0"
+            >
+              Cancel
+            </button>
+          </div>
+
+          {onEditDetails && (
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic('selection');
+                onEditDetails();
+              }}
+              className="w-full py-1.5 text-center text-xs font-semibold text-slate-500 hover:text-slate-800 underline underline-offset-2 transition-colors cursor-pointer"
+            >
+              Add or edit delivery name &amp; address first
+            </button>
+          )}
         </div>
       </div>
     </div>

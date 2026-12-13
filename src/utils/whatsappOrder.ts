@@ -48,9 +48,13 @@ export function buildWhatsAppOrderMessage(order: WhatsAppOrderDetails): string {
   let msg = `🎂 *${storeName} - New Order*\n`;
   msg += `━━━━━━━━━━━━━━━━━━━━━━\n`;
   msg += `👤 *Customer Details:*\n`;
-  msg += `• Name: ${order.customerName || 'Customer'}\n`;
-  msg += `• Phone: ${order.phone}\n`;
-  msg += `• Delivery Address: ${order.address}\n`;
+  msg += `• Name: ${order.customerName?.trim() || 'Customer'}\n`;
+  if (order.phone && order.phone.trim()) {
+    msg += `• Phone: ${order.phone.trim()}\n`;
+  }
+  if (order.address && order.address.trim()) {
+    msg += `• Delivery Address: ${order.address.trim()}\n`;
+  }
   if (order.notes && order.notes.trim()) {
     msg += `• Cooking / Delivery Note: ${order.notes.trim()}\n`;
   }

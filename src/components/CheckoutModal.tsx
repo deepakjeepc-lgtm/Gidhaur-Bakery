@@ -100,6 +100,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [serverError, setServerError] = useState<string | null>(null);
   const [quotaModalOpen, setQuotaModalOpen] = useState(false);
   const [pendingWhatsAppData, setPendingWhatsAppData] = useState<WhatsAppOrderDetails | null>(null);
+  const [isWhatsAppFallbackActive, setIsWhatsAppFallbackActive] = useState<boolean>(
+    () => Boolean(settings?.whatsappFallbackEnabled) || isQuotaExhausted()
+  );
 
   // Loyalty & Reward Coins State
   const [loggedInProfile, setLoggedInProfile] = useState<CustomerProfileData | null>(() =>
@@ -123,6 +126,22 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const upiId = settings?.upiId?.trim() || 'gidhaurbakery@upi';
   const upiPayeeName = settings?.upiPayeeName?.trim() || 'Gidhaur Bakery';
 
+  // Keep WhatsApp fallback status reactive to live Admin settings & quota events
+  useEffect(() => {
+    const syncFallbackState = () => {
+      setIsWhatsAppFallbackActive(Boolean(settings?.whatsappFallbackEnabled) || isQuotaExhausted());
+    };
+    syncFallbackState();
+    window.addEventListener('swadeep_quota_status_changed', syncFallbackState);
+    window.addEventListener('swadeep_settings_updated', syncFallbackState);
+    window.addEventListener('storage', syncFallbackState);
+    return () => {
+      window.removeEventListener('swadeep_quota_status_changed', syncFallbackState);
+      window.removeEventListener('swadeep_settings_updated', syncFallbackState);
+      window.removeEventListener('storage', syncFallbackState);
+    };
+  }, [settings?.whatsappFallbackEnabled]);
+
   // Auto-fill saved customer profile from this device (Name, Phone, Address, Email ONLY).
   // Cooking/delivery notes box must ALWAYS start fresh & empty for every order!
   useEffect(() => {
@@ -133,7 +152,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     if (isOpen) {
       triggerHaptic('medium');
       // Refresh live settings (including WhatsApp fallback toggle & contact phone) so all devices stay in sync
-      refreshRestaurantSettingsLive().catch(() => {});
+      refreshRestaurantSettingsLive()
+        .then((freshSettings) => {
+          setIsWhatsAppFallbackActive(Boolean(freshSettings?.whatsappFallbackEnabled) || isQuotaExhausted());
+        })
+        .catch(() => {});
       // Reset payment method selection to null every time modal opens
       setPaymentMethod(null);
       setPaymentErrorGlow(false);
@@ -307,13 +330,15 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   };
 
   const executeOrderPlacement = async () => {
-    if (!validate()) return;
-
     if (items.length === 0) {
       triggerHaptic('error');
       setServerError('Your cart is empty.');
       return;
     }
+
+    const fallbackActive = Boolean(settings?.whatsappFallbackEnabled) || isQuotaExhausted();
+
+    if (!fallbackActive && !validate()) return;
 
     const cleanPhone = phone.trim().replace(/\D/g, '').slice(0, 10);
     const cleanName = customerName.trim().slice(0, 80);
@@ -375,7 +400,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
     // If Admin WhatsApp fallback toggle is ON or Firestore daily limit is exhausted,
     // divert immediately to the WhatsApp direct checkout popup before touching rate limits or Firestore.
-    if (Boolean(settings?.whatsappFallbackEnabled) || isQuotaExhausted()) {
+    if (fallbackActive) {
+      setErrors({});
+      setPaymentErrorGlow(false);
       setIsSubmitting(false);
       setPendingWhatsAppData(whatsAppData);
       setQuotaModalOpen(true);
@@ -657,6 +684,15 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       >
         {/* Form Body with Profile-Style Unified Top Delivery Card */}
         <form onSubmit={handleSubmitOrder} className="modal-scroll-container flex-1 overflow-y-auto px-3.5 pt-[max(env(safe-area-inset-top,0.75rem),0.75rem)] sm:px-5 space-y-4 select-text pb-28 sm:pb-32">
+          {isWhatsAppFallbackActive && (
+            <div className="p-3.5 bg-amber-50 border border-amber-200/90 text-amber-900 text-xs rounded-2xl flex items-center gap-2.5 shadow-2xs">
+              <AlertCircleIcon className="w-4 h-4 shrink-0 text-amber-600" />
+              <span className="font-medium leading-relaxed">
+                Online order limit is full for today. Tap <strong>Checkout via WhatsApp</strong> below to send your order directly on WhatsApp.
+              </span>
+            </div>
+          )}
+
           {serverError && (
             <div className="p-3.5 bg-red-50 border border-red-200/90 text-red-700 text-xs rounded-2xl flex items-center gap-2.5 shadow-2xs">
               <AlertCircleIcon className="w-4 h-4 shrink-0 text-red-600" />
@@ -1231,7 +1267,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               if (!isSubmitting) triggerHaptic('heavy');
             }}
             className={`pointer-events-auto w-full max-w-[420px] h-[54px] sm:h-[58px] px-5 active:scale-[0.98] rounded-full border transition-all duration-150 cursor-pointer select-none disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-between shadow-[0_12px_28px_rgba(15,23,42,0.22)] ${
-              paymentMethod
+              isWhatsAppFallbackActive
+                ? 'bg-[#25D366] hover:bg-[#20ba59] text-white border-[#1eb855]'
+                : paymentMethod
                 ? 'bg-slate-950 hover:bg-slate-900 text-white border-slate-900'
                 : 'bg-white hover:bg-slate-50 text-slate-900 border-slate-200/90 shadow-[0_6px_20px_rgba(0,0,0,0.08)]'
             }`}
@@ -1239,25 +1277,31 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           >
             {isSubmitting ? (
               <div className="flex items-center justify-center w-full gap-2.5 py-0.5">
-                <Loader2Icon className={`w-5 h-5 animate-spin ${paymentMethod ? 'text-white' : 'text-slate-800'}`} />
-                <span className={`text-[14px] sm:text-[15px] font-bold tracking-tight ${paymentMethod ? 'text-white' : 'text-slate-950'}`}>Placing order...</span>
+                <Loader2Icon className={`w-5 h-5 animate-spin ${paymentMethod || isWhatsAppFallbackActive ? 'text-white' : 'text-slate-800'}`} />
+                <span className={`text-[14px] sm:text-[15px] font-bold tracking-tight ${paymentMethod || isWhatsAppFallbackActive ? 'text-white' : 'text-slate-950'}`}>Placing order...</span>
               </div>
             ) : (
               <>
-                <div className={`flex items-center gap-2.5 font-heading font-bold text-[14.5px] sm:text-[15.5px] ${paymentMethod ? 'text-white' : 'text-slate-950'}`}>
+                <div className={`flex items-center gap-2.5 font-heading font-bold text-[14.5px] sm:text-[15.5px] ${paymentMethod || isWhatsAppFallbackActive ? 'text-white' : 'text-slate-950'}`}>
                   <span className={`w-6.5 h-6.5 rounded-full flex items-center justify-center shrink-0 ${
-                    paymentMethod 
+                    isWhatsAppFallbackActive
+                      ? 'bg-white/20 text-white border border-white/30'
+                      : paymentMethod 
                       ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-400/40' 
                       : 'bg-slate-900/5 border border-slate-900/10 text-slate-800'
                   }`}>
-                    <CheckIcon className="w-3.5 h-3.5 stroke-[3]" />
+                    {isWhatsAppFallbackActive ? (
+                      <MessageSquareIcon className="w-3.5 h-3.5 fill-white stroke-none" />
+                    ) : (
+                      <CheckIcon className="w-3.5 h-3.5 stroke-[3]" />
+                    )}
                   </span>
                   <span className="tracking-tight">
-                    Place Order
+                    {isWhatsAppFallbackActive ? 'Checkout via WhatsApp' : 'Place Order'}
                   </span>
                 </div>
-                <div className={`flex items-baseline gap-0.5 font-heading font-black text-[18px] sm:text-[20px] tracking-tight ${paymentMethod ? 'text-white' : 'text-slate-950'}`}>
-                  <span className={`text-xs font-semibold select-none mr-0.5 ${paymentMethod ? 'text-slate-400' : 'text-slate-500'}`}>₹</span>
+                <div className={`flex items-baseline gap-0.5 font-heading font-black text-[18px] sm:text-[20px] tracking-tight ${paymentMethod || isWhatsAppFallbackActive ? 'text-white' : 'text-slate-950'}`}>
+                  <span className={`text-xs font-semibold select-none mr-0.5 ${isWhatsAppFallbackActive ? 'text-white/85' : paymentMethod ? 'text-slate-400' : 'text-slate-500'}`}>₹</span>
                   <span>{grandTotal}</span>
                 </div>
               </>

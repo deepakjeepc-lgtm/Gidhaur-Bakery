@@ -344,6 +344,7 @@ export interface RestaurantSettings extends WebsiteBrandingSettings {
     notifyCancellationDeclined?: boolean;
   };
   whatsappFallbackEnabled?: boolean;
+  settingsUpdatedAtMs?: number;
   rewardRules?: RewardRulesConfig;
 }
 

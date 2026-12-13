@@ -370,25 +370,52 @@ export function applyServerStaffSnapshot(_serverStaff: any): void {
   // No-op: Staff roles are managed exclusively via Registered Users in the User tab
 }
 
+function extractSettingsTimestampMs(data?: any): number {
+  if (!data || typeof data !== 'object') return 0;
+  if (typeof data.settingsUpdatedAtMs === 'number' && !isNaN(data.settingsUpdatedAtMs)) {
+    return data.settingsUpdatedAtMs;
+  }
+  if (data.updatedAt) {
+    if (typeof data.updatedAt?.toMillis === 'function') {
+      return data.updatedAt.toMillis();
+    }
+    if (typeof data.updatedAt?.seconds === 'number') {
+      return data.updatedAt.seconds * 1000;
+    }
+    const parsed = Date.parse(String(data.updatedAt));
+    if (!isNaN(parsed)) return parsed;
+  }
+  return 0;
+}
+
 function persistNormalizedSettingsLocally(rawData: Partial<RestaurantSettings>): RestaurantSettings {
   const prev = getLocalRestaurantSettings();
+  const prevTs = extractSettingsTimestampMs(prev);
+  const incomingTs = extractSettingsTimestampMs(rawData);
+
+  // Never let an older snapshot overwrite a newer settings snapshot
+  if (prevTs > 0 && incomingTs > 0 && incomingTs < prevTs) {
+    return prev;
+  }
+
   const merged: RestaurantSettings = {
     ...DEFAULT_SETTINGS,
     ...prev,
     ...rawData,
     contactPhone: sanitizeStorePhone(rawData.contactPhone ?? prev.contactPhone),
+    settingsUpdatedAtMs: Math.max(prevTs, incomingTs) || prev.settingsUpdatedAtMs,
   };
   try {
     localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(merged));
-    if (typeof rawData.whatsappFallbackEnabled === 'boolean') {
-      if (rawData.whatsappFallbackEnabled) {
+    if (typeof merged.whatsappFallbackEnabled === 'boolean') {
+      if (merged.whatsappFallbackEnabled) {
         localStorage.setItem('swadeep_quota_test_mode', 'true');
       } else {
         localStorage.removeItem('swadeep_quota_test_mode');
       }
       window.dispatchEvent(
         new CustomEvent('swadeep_quota_status_changed', {
-          detail: { testMode: rawData.whatsappFallbackEnabled },
+          detail: { testMode: merged.whatsappFallbackEnabled },
         })
       );
     }
@@ -411,28 +438,41 @@ export function applyServerRestaurantSettings(incoming: Partial<RestaurantSettin
 export async function refreshRestaurantSettingsLive(): Promise<RestaurantSettings> {
   let latest: RestaurantSettings = getLocalRestaurantSettings();
 
-  // 1. Check Express server /api/settings first (instant, 0 Firestore reads when available)
-  try {
-    const res = await fetch('/api/settings', { cache: 'no-store' });
-    const ct = res.headers.get('content-type') || '';
-    if (res.ok && ct.includes('application/json')) {
-      const serverData = await res.json();
-      if (serverData && typeof serverData === 'object' && Object.keys(serverData).length > 0) {
-        const applied = applyServerRestaurantSettings(serverData);
-        if (applied) latest = applied;
+  const [serverResult, firestoreResult] = await Promise.allSettled([
+    (async () => {
+      const res = await fetch('/api/settings', { cache: 'no-store' });
+      const ct = res.headers.get('content-type') || '';
+      if (res.ok && ct.includes('application/json')) {
+        const serverData = await res.json();
+        if (serverData && typeof serverData === 'object' && Object.keys(serverData).length > 0) {
+          return serverData as Partial<RestaurantSettings>;
+        }
       }
-    }
-  } catch {}
+      return null;
+    })(),
+    (async () => {
+      const snapshot = await guardedGetDoc(doc(db, 'settings', 'restaurant'), 'staffService.refreshSettingsLive');
+      if (snapshot.exists()) {
+        return snapshot.data() as Partial<RestaurantSettings>;
+      }
+      return null;
+    })(),
+  ]);
 
-  // 2. Also check Firestore settings/restaurant (authoritative for Vercel & multi-device sync)
-  try {
-    const snapshot = await guardedGetDoc(doc(db, 'settings', 'restaurant'), 'staffService.refreshSettingsLive');
-    if (snapshot.exists()) {
-      const fsData = snapshot.data() as Partial<RestaurantSettings>;
-      const applied = applyServerRestaurantSettings(fsData);
-      if (applied) latest = applied;
-    }
-  } catch {}
+  const candidates: Partial<RestaurantSettings>[] = [];
+  if (serverResult.status === 'fulfilled' && serverResult.value) {
+    candidates.push(serverResult.value);
+  }
+  if (firestoreResult.status === 'fulfilled' && firestoreResult.value) {
+    candidates.push(firestoreResult.value);
+  }
+
+  // Sort oldest -> newest so the freshest snapshot always wins
+  candidates.sort((a, b) => extractSettingsTimestampMs(a) - extractSettingsTimestampMs(b));
+  for (const cand of candidates) {
+    const applied = applyServerRestaurantSettings(cand);
+    if (applied) latest = applied;
+  }
 
   return latest;
 }
@@ -505,10 +545,30 @@ export function getLocalRestaurantSettings(): RestaurantSettings {
 }
 
 export async function saveRestaurantSettings(settings: RestaurantSettings): Promise<void> {
+  const nowMs = settings.settingsUpdatedAtMs || Date.now();
   const sanitizedSettings: RestaurantSettings = {
     ...settings,
+    contactPhone: sanitizeStorePhone(settings.contactPhone),
     senderEmailPassword: settings.senderEmailPassword ? '••••••••' : '',
+    settingsUpdatedAtMs: nowMs,
   };
+  localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(sanitizedSettings));
+  if (typeof sanitizedSettings.whatsappFallbackEnabled === 'boolean') {
+    if (sanitizedSettings.whatsappFallbackEnabled) {
+      localStorage.setItem('swadeep_quota_test_mode', 'true');
+    } else {
+      localStorage.removeItem('swadeep_quota_test_mode');
+    }
+  }
+  setSessionCached('restaurant_settings', sanitizedSettings);
+  try {
+    window.dispatchEvent(new CustomEvent('swadeep_settings_updated'));
+    window.dispatchEvent(
+      new CustomEvent('swadeep_quota_status_changed', {
+        detail: { testMode: Boolean(sanitizedSettings.whatsappFallbackEnabled) },
+      })
+    );
+  } catch {}
   try {
     await guardedSetDoc(
       doc(db, 'settings', 'restaurant'),
@@ -516,17 +576,12 @@ export async function saveRestaurantSettings(settings: RestaurantSettings): Prom
         ...sanitizedSettings,
         updatedAt: serverTimestamp(),
       },
-      undefined,
+      { merge: true },
       'staffService.saveRestaurantSettings'
     );
   } catch (err) {
     console.debug('Direct local save for settings:', err);
   }
-  localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(sanitizedSettings));
-  invalidateSessionCache('restaurant_settings');
-  try {
-    window.dispatchEvent(new CustomEvent('swadeep_settings_updated'));
-  } catch {}
 }
 
 // Staff Session Management (Rider / Kitchen / Preparing / Admin)

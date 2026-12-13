@@ -441,6 +441,7 @@ export const PaymentSettings = React.memo<PaymentSettingsProps>(({ settings, onU
         senderName: senderName.trim() || restaurantName.trim() || 'Gidhaur Bakery',
         emailEventToggles,
         whatsappFallbackEnabled: quotaTestActive,
+        settingsUpdatedAtMs: Date.now(),
       };
 
       const serverSettingsPayload: RestaurantSettings = {
@@ -1363,6 +1364,7 @@ export const PaymentSettings = React.memo<PaymentSettingsProps>(({ settings, onU
                   ...settings,
                   contactPhone: sanitizeStorePhone(contactPhone),
                   whatsappFallbackEnabled: nextVal,
+                  settingsUpdatedAtMs: Date.now(),
                 };
                 onUpdate(nextSettings);
                 await saveRestaurantSettings(nextSettings);
@@ -1431,6 +1433,7 @@ export const PaymentSettings = React.memo<PaymentSettingsProps>(({ settings, onU
                   ...settings,
                   contactPhone: sanitizeStorePhone(contactPhone),
                   whatsappFallbackEnabled: false,
+                  settingsUpdatedAtMs: Date.now(),
                 };
                 onUpdate(nextSettings);
                 await saveRestaurantSettings(nextSettings);
